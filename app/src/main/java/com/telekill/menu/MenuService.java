@@ -28,7 +28,7 @@ import java.nio.charset.StandardCharsets;
  * Foreground service:
  *  - Bong bóng logo nổi (icon ảnh) luôn hiển thị: chạm 1 lần = hiện/ẩn menu + mở Free Fire VN (com.garena.ffvn)
  *    khi menu đang ẩn; giữ = mở Free Fire VN; kéo = di chuyển bong bóng.
- *  - Panel menu 36 mods: kéo thanh tiêu đề để di chuyển, ẩn/hiện bằng bong bóng logo.
+ *  - Panel menu 3 mods (Fake Lag / TeleKill / Freeze): kéo thanh tiêu đề để di chuyển, ẩn/hiện bằng bong bóng logo.
  */
 public final class MenuService extends Service {
 
@@ -60,7 +60,7 @@ public final class MenuService extends Service {
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int w = Math.min(dm.widthPixels - dp(12), dp(356));
-        int h = Math.min((int) (dm.heightPixels * 0.68f), dp(610));
+        int h = Math.min((int) (dm.heightPixels * 0.68f), dp(292));
 
         view = new MenuView(this, new MenuView.Listener() {
             @Override
@@ -231,7 +231,7 @@ public final class MenuService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         b.setContentTitle("Telekill FF VN")
-                .setContentText("Menu 36 mods đang chạy • chạm logo để hiện/ẩn")
+                .setContentText("Menu 3 mods đang chạy • chạm logo để hiện/ẩn")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true);
         startForeground(NOTIF_ID, b.build());

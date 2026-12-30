@@ -7,29 +7,73 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "kv.h"
-#include "mem.h"
-#include "mods.h"
-#include "profile.h"
+#include "lag.h"
+#include "proc.h"
 
-static void write_status(const char *dir, int attached, int pid, uint64_t base, const tk_profile *p,
-                         const tk_stats *st) {
+#define TK_CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
+
+static volatile sig_atomic_t g_stop = 0;
+
+static void on_signal(int sig) {
+    (void) sig;
+    g_stop = 1;
+}
+
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long) ts.tv_sec * 1000LL + (long long) (ts.tv_nsec / 1000000L);
+}
+
+static void write_status(const char *dir, int pid, int uid, int active, int dout, int din,
+                         const tk_lag *lag, int on_f, int on_t, int on_z, const char *note) {
     char path[600], tmp[600];
     snprintf(path, sizeof(path), "%s/status.txt", dir);
     snprintf(tmp, sizeof(tmp), "%s/status.tmp", dir);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "attached=%d pid=%d base=0x%llx ready=%d acts=%d active=%d enemies=%d | %s | %s\n",
-            attached, pid, (unsigned long long) base,
-            st ? st->ready : p->ready_count, p->action_count, st ? st->active : 0,
-            st ? st->enemy_count : 0,
-            (st && st->note[0]) ? st->note : "-",
-            p->summary);
+    fprintf(f,
+            "attached=%d pid=%d uid=%d on=%d out=%d in=%d ports=%d | fakelag=%d telekill=%d freeze=%d | %s\n",
+            (pid > 0 && uid >= 0) ? 1 : 0, pid, uid, active, dout, din,
+            lag ? lag->nports : 0, on_f, on_t, on_z, note ? note : "-");
     fclose(f);
     chmod(tmp, 0666);
     rename(tmp, path);
+}
+
+typedef struct {
+    int drop_ms;
+    int pass_ms;
+} tk_phase;
+
+static tk_phase load_phase(const tk_kv *cfg, const char *prefix, int def_drop, int def_pass) {
+    tk_phase ph;
+    char k[64];
+    snprintf(k, sizeof(k), "%s.drop_ms", prefix);
+    ph.drop_ms = (int) TK_CLAMP(tk_kv_i64(cfg, k, def_drop), 10, 6000);
+    snprintf(k, sizeof(k), "%s.pass_ms", prefix);
+    ph.pass_ms = (int) TK_CLAMP(tk_kv_i64(cfg, k, def_pass), 10, 6000);
+    return ph;
+}
+
+static int phase_drop(const tk_phase *ph, long long elapsed) {
+    long long cyc = (long long) ph->drop_ms + (long long) ph->pass_ms;
+    if (cyc <= 0) return 0;
+    long long t = elapsed % cyc;
+    if (t < 0) t = -t;
+    return t < ph->drop_ms;
+}
+
+static int same_ports(const tk_lag *l, const int *ports, int nports) {
+    if (l->nports != nports) return 0;
+    for (int i = 0; i < nports; i++) {
+        if (l->ports[i] != ports[i]) return 0;
+    }
+    return 1;
 }
 
 JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, jclass clazz,
@@ -40,67 +84,126 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
     const char *pc = (*env)->GetStringUTFChars(env, jPkg, NULL);
     if (!sc || !pc) return -1;
 
-    char dir[512], cfg_path[600];
+    char dir[512], cfg_path[600], state_path[520], pkg[160];
     snprintf(dir, sizeof(dir), "%s", sc);
     char *slash = strrchr(dir, '/');
-    if (slash && slash != dir) {
-        *slash = 0;
-    } else {
-        snprintf(dir, sizeof(dir), "./");
-    }
-    snprintf(cfg_path, sizeof(cfg_path), "%s/offsets.cfg", dir);
-
-    char state_path[520];
+    if (slash && slash != dir) *slash = 0;
+    else snprintf(dir, sizeof(dir), "./");
+    snprintf(cfg_path, sizeof(cfg_path), "%s/lag.cfg", dir);
     snprintf(state_path, sizeof(state_path), "%s", sc);
-    char pkg[160];
     snprintf(pkg, sizeof(pkg), "%s", pc);
     (*env)->ReleaseStringUTFChars(env, jState, sc);
     (*env)->ReleaseStringUTFChars(env, jPkg, pc);
 
-    static tk_profile prof;
-    static tk_kv state;
-    memset(&prof, 0, sizeof(prof));
-    memset(&state, 0, sizeof(state));
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, on_signal);
+    signal(SIGHUP, on_signal);
 
-    tk_profile_load(&prof, cfg_path);
+    static tk_kv state, cfg;
+    memset(&state, 0, sizeof(state));
+    memset(&cfg, 0, sizeof(cfg));
     struct stat sb;
     long cfg_mtime = -1;
-    if (stat(cfg_path, &sb) == 0) cfg_mtime = (long) sb.st_mtime;
+    if (stat(cfg_path, &sb) == 0) {
+        tk_kv_load(&cfg, cfg_path);
+        cfg_mtime = (long) sb.st_mtime;
+    }
 
-    int pid = 0;
-    uint64_t base = 0, size = 0;
-    int tick = 0;
+    tk_lag lag;
+    tk_lag_init(&lag);
 
-    for (;;) {
-        /* reload offsets.cfg khi file thay đổi */
+    int pid = 0, uid = -1;
+    int ports[TK_MAX_PORTS];
+    int nports = 0;
+    memset(ports, 0, sizeof(ports));
+    long long next_scan = 0;
+    long long last_status = 0;
+    long long since_f = 0, since_t = 0, since_z = 0;
+    int prev_f = 0, prev_t = 0, prev_z = 0;
+    int seen_pid = -1;
+
+    while (!g_stop) {
+        long long now = now_ms();
+
         if (stat(cfg_path, &sb) == 0 && (long) sb.st_mtime != cfg_mtime) {
-            tk_profile_load(&prof, cfg_path);
+            tk_kv_load(&cfg, cfg_path);
             cfg_mtime = (long) sb.st_mtime;
         }
+        tk_phase fl = load_phase(&cfg, "fakelag", 700, 350);
+        tk_phase tk = load_phase(&cfg, "telekill", 900, 100);
+        tk_phase fz = load_phase(&cfg, "freeze", 800, 200);
+
+        tk_kv_load(&state, state_path);
+        int on_f = tk_kv_i64(&state, "fakelag", 0) != 0;
+        int on_t = tk_kv_i64(&state, "telekill", 0) != 0;
+        int on_z = tk_kv_i64(&state, "freeze", 0) != 0;
+
+        if (on_f && !prev_f) since_f = now;
+        if (on_t && !prev_t) since_t = now;
+        if (on_z && !prev_z) since_z = now;
+        prev_f = on_f;
+        prev_t = on_t;
+        prev_z = on_z;
+        int any = on_f || on_t || on_z;
 
         if (pid <= 0 || kill(pid, 0) != 0) {
             pid = tk_pid_of(pkg);
-            base = 0;
-            if (pid > 0) tk_mods_reset();
+            uid = pid > 0 ? tk_uid_of(pid) : -1;
+            next_scan = 0;
+            if (pid != seen_pid) {
+                seen_pid = pid;
+                if (lag.installed) tk_lag_remove(&lag);
+            }
+        }
+        if (pid > 0 && uid < 0) uid = tk_uid_of(pid);
+
+        if (pid > 0 && uid >= 0 && now >= next_scan) {
+            int np[TK_MAX_PORTS];
+            int nn = tk_game_udp_ports(pid, uid, np, TK_MAX_PORTS);
+            if (lag.installed && (lag.uid != uid || !same_ports(&lag, np, nn))) {
+                tk_lag_set_drop(&lag, 0, 0);
+                tk_lag_remove(&lag);
+            }
+            memcpy(ports, np, sizeof(int) * (size_t) nn);
+            nports = nn;
+            next_scan = now + 1000;
         }
 
-        if (pid > 0 && (base == 0 || (tick % 120) == 0)) {
-            if (tk_module_base(pid, "libil2cpp.so", &base, &size) != 0) base = 0;
+        int dout = 0, din = 0;
+        if (on_f && phase_drop(&fl, now - since_f)) dout = 1;
+        if (on_t && phase_drop(&tk, now - since_t)) dout = 1;
+        if (on_z) {
+            if (phase_drop(&fz, now - since_z)) {
+                dout = 1;
+                din = 1;
+            }
         }
 
-        tk_kv_load(&state, state_path);
+        if (any) {
+            if (uid >= 0 && !lag.installed) {
+                tk_lag_install(&lag, uid, ports, nports);
+            }
+            if (lag.installed) tk_lag_set_drop(&lag, dout, din);
+        } else if (lag.installed) {
+            tk_lag_set_drop(&lag, 0, 0);
+            tk_lag_remove(&lag);
+        }
 
-        tk_stats st;
-        memset(&st, 0, sizeof(st));
-        if (pid > 0 && base > 0) {
-            tk_apply_mods(pid, base, &prof, &state, &st);
-            write_status(dir, 1, pid, base, &prof, &st);
-        } else if ((tick % 20) == 0) {
-            write_status(dir, 0, pid, base, &prof, NULL);
+        if (now - last_status >= 250) {
+            last_status = now;
+            const char *note;
+            if (pid <= 0 || uid < 0) note = "game chua chay";
+            else if (lag.err[0]) note = lag.err;
+            else if (any && !lag.installed) note = "chua cai duoc rule";
+            else note = "ok";
+            write_status(dir, pid, uid, (on_f ? 1 : 0) + (on_t ? 1 : 0) + (on_z ? 1 : 0),
+                         lag.drop_out, lag.drop_in, &lag, on_f, on_t, on_z, note);
         }
 
         usleep(16000); /* ~60 Hz */
-        tick++;
     }
+
+    tk_lag_remove(&lag);
+    write_status(dir, 0, -1, 0, 0, 0, &lag, 0, 0, 0, "stopped");
     return 0;
 }

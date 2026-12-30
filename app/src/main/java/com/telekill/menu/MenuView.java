@@ -12,14 +12,9 @@ import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-
 /**
- * Menu nổi 36 mods vẽ hoàn toàn bằng Canvas (không phụ thuộc layout/resource).
+ * Menu nổi 3 mods vẽ hoàn toàn bằng Canvas (không phụ thuộc layout/resource).
  * - Kéo thanh tiêu đề để di chuyển cửa sổ
- * - Tab danh mục: ALL / COMBAT / MOVE / VISUAL / EXTRA / NET
  * - Chạm vào dòng để bật/tắt mod
  */
 public final class MenuView extends View {
@@ -32,9 +27,7 @@ public final class MenuView extends View {
 
     private static final int MODE_NONE = 0;
     private static final int MODE_DRAG = 1;
-    private static final int MODE_TAB = 2;
-    private static final int MODE_ROW = 3;
-    private static final int MODE_SCROLL = 4;
+    private static final int MODE_ROW = 2;
 
     private static final int C_BG = 0xF20A0F1B;
     private static final int C_HEADER_1 = 0xFF111C33;
@@ -42,7 +35,6 @@ public final class MenuView extends View {
     private static final int C_ROW = 0xFF111827;
     private static final int C_ROW_ON = 0xFF0E2A34;
     private static final int C_CYAN = 0xFF00E5FF;
-    private static final int C_PINK = 0xFFFF2D6F;
     private static final int C_GOLD = 0xFFFFC857;
     private static final int C_TEXT = 0xFFE5E7EB;
     private static final int C_SUB = 0xFF8695AC;
@@ -51,44 +43,35 @@ public final class MenuView extends View {
 
     private final Listener listener;
     private final float density;
-    private final List<ModList.Mod> shown = new ArrayList<>();
     private final boolean[] states = new boolean[ModList.MODS.length];
 
     private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pHeader = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pSub = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pAccent = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pRow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pSwitchOff = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pSwitchOn = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pKnob = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pBadge = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pTabOn = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pFooter = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF r = new RectF();
     private LinearGradient headerGrad;
 
-    private int tab = 0;
-    private float scrollY = 0f;
-    private float maxScroll = 0f;
     private int mode = MODE_NONE;
-    private float lastX, lastY, downY;
-    private int pendingTab = 0;
+    private float lastX, lastY;
     private ModList.Mod pendingMod = null;
     private String statusText = "engine: chưa chạy";
     private String statusColor = "gray";
 
-    private float headerH, tabH, rowH, footerH, listTop, listBottom, tabW;
+    private float headerH, rowH, footerH, listTop, listBottom;
 
     public MenuView(Context ctx, Listener listener) {
         super(ctx);
         this.listener = listener;
         this.density = ctx.getResources().getDisplayMetrics().density;
         headerH = dp(66);
-        tabH = dp(34);
         rowH = dp(58);
         footerH = dp(30);
         pBg.setColor(C_BG);
@@ -96,15 +79,11 @@ public final class MenuView extends View {
         pSwitchOff.setColor(C_OFF);
         pSwitchOn.setColor(C_CYAN);
         pKnob.setColor(Color.WHITE);
-        pBadge.setColor(C_PINK);
-        pTabOn.setColor(C_CYAN);
-        pAccent.setColor(C_CYAN);
-        pFooter.setColor(0xCC070B14);
         pStroke.setStyle(Paint.Style.STROKE);
         pStroke.setStrokeWidth(dp(1));
         pStroke.setColor(C_BORDER);
+        pFooter.setColor(0xCC070B14);
         setLayerType(LAYER_TYPE_SOFTWARE, null);
-        rebuild();
     }
 
     private float dp(float v) {
@@ -133,40 +112,13 @@ public final class MenuView extends View {
         return c;
     }
 
-    private int indexOf(ModList.Mod m) {
-        for (int i = 0; i < ModList.MODS.length; i++) {
-            if (ModList.MODS[i] == m) return i;
-        }
-        return -1;
-    }
-
-    private void rebuild() {
-        shown.clear();
-        String cat = ModList.TABS[tab];
-        for (ModList.Mod m : ModList.MODS) {
-            if (tab == 0 || m.cat.equals(cat)) shown.add(m);
-        }
-        scrollY = 0f;
-        maxScroll = 0f;
-        recalcMax();
-    }
-
-    private void recalcMax() {
-        if (listBottom > listTop) {
-            maxScroll = Math.max(0f, shown.size() * rowH - (listBottom - listTop));
-            if (scrollY > maxScroll) scrollY = maxScroll;
-        }
-    }
-
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         headerGrad = new LinearGradient(0, 0, w, headerH, C_HEADER_1, C_HEADER_2, Shader.TileMode.CLAMP);
         pHeader.setShader(headerGrad);
-        tabW = w / (float) ModList.TABS.length;
-        listTop = headerH + tabH + dp(4);
+        listTop = headerH + dp(4);
         listBottom = h - footerH;
-        recalcMax();
     }
 
     @Override
@@ -196,40 +148,23 @@ public final class MenuView extends View {
         pSub.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         pSub.setTextSize(dp(10.5f));
         pSub.setColor(C_GOLD);
-        c.drawText("36 MODS — Premium • Network Boost", dp(14), dp(44), pSub);
+        c.drawText("3 MODS — Fake Lag • TeleKill • Freeze", dp(14), dp(44), pSub);
 
         pSub.setTypeface(Typeface.DEFAULT);
         pSub.setTextSize(dp(9));
         pSub.setColor(C_SUB);
-        c.drawText(String.format(Locale.US, "active: %d/36  •  kéo tiêu đề để di chuyển", activeCount()), dp(14), dp(58), pSub);
-
-        // tabs
-        pText.setTextSize(dp(10f));
-        pText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        for (int i = 0; i < ModList.TABS.length; i++) {
-            float left = i * tabW;
-            r.set(left + dp(4), headerH + dp(5), left + tabW - dp(4), headerH + tabH - dp(3));
-            if (i == tab) {
-                c.drawRoundRect(r, dp(8), dp(8), pTabOn);
-                pText.setColor(0xFF04121A);
-            } else {
-                pText.setColor(C_SUB);
-            }
-            String t = ModList.TABS[i];
-            float tx = r.centerX() - pText.measureText(t) / 2f;
-            float ty = r.centerY() + pText.getTextSize() / 3f;
-            c.drawText(t, tx, ty, pText);
-        }
+        c.drawText(String.format(java.util.Locale.US, "active: %d/3  •  kéo tiêu đề để di chuyển",
+                activeCount()), dp(14), dp(58), pSub);
 
         // list
         c.save();
         c.clipRect(0, listTop, w, listBottom);
         pText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        for (int i = 0; i < shown.size(); i++) {
-            float top = listTop + i * rowH - scrollY;
+        for (int i = 0; i < ModList.MODS.length; i++) {
+            float top = listTop + i * rowH;
             if (top + rowH < listTop || top > listBottom) continue;
-            ModList.Mod m = shown.get(i);
-            boolean on = states[indexOf(m)];
+            ModList.Mod m = ModList.MODS[i];
+            boolean on = states[i];
             r.set(dp(10), top + dp(3), w - dp(10), top + rowH - dp(3));
             pRow.setColor(on ? C_ROW_ON : C_ROW);
             c.drawRoundRect(r, dp(10), dp(10), pRow);
@@ -242,21 +177,7 @@ public final class MenuView extends View {
             pText.setTextSize(dp(13.5f));
             pText.setColor(C_TEXT);
             float nameX = dp(20);
-            float nameY = top + dp(23);
-            c.drawText(m.name, nameX, nameY, pText);
-            float nameW = pText.measureText(m.name);
-
-            if (m.premium) {
-                pBadge.setColor(m.cat.equals("NET") ? C_GOLD : C_PINK);
-                r.set(nameX + nameW + dp(6), top + dp(11), nameX + nameW + dp(36), top + dp(23));
-                c.drawRoundRect(r, dp(5), dp(5), pBadge);
-                Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
-                pt.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-                pt.setTextSize(dp(7.5f));
-                pt.setColor(0xFF12060B);
-                float pw = pt.measureText("PRO");
-                c.drawText("PRO", r.centerX() - pw / 2f, r.centerY() + dp(2.6f), pt);
-            }
+            c.drawText(m.name, nameX, top + dp(23), pText);
 
             pSub.setTextSize(dp(10f));
             pSub.setColor(C_SUB);
@@ -294,17 +215,13 @@ public final class MenuView extends View {
             case MotionEvent.ACTION_DOWN:
                 lastX = x;
                 lastY = y;
-                downY = y;
                 pendingMod = null;
                 if (y < headerH) {
                     mode = MODE_DRAG;
-                } else if (y < listTop) {
-                    mode = MODE_TAB;
-                    pendingTab = Math.max(0, Math.min(ModList.TABS.length - 1, (int) (x / tabW)));
-                } else if (y < listBottom) {
+                } else if (y >= listTop && y < listBottom) {
                     mode = MODE_ROW;
-                    int idx = (int) ((y - listTop + scrollY) / rowH);
-                    if (idx >= 0 && idx < shown.size()) pendingMod = shown.get(idx);
+                    int idx = (int) ((y - listTop) / rowH);
+                    if (idx >= 0 && idx < ModList.MODS.length) pendingMod = ModList.MODS[idx];
                 } else {
                     mode = MODE_NONE;
                 }
@@ -316,32 +233,18 @@ public final class MenuView extends View {
                     lastX = x;
                     lastY = y;
                     listener.onDragBy(dx, dy);
-                } else if (mode == MODE_ROW) {
-                    if (Math.abs(y - downY) > dp(9)) {
-                        mode = MODE_SCROLL;
-                        pendingMod = null;
-                    }
-                } else if (mode == MODE_SCROLL) {
-                    float dy = y - lastY;
-                    lastY = y;
-                    scrollY -= dy;
-                    if (scrollY < 0) scrollY = 0;
-                    if (scrollY > maxScroll) scrollY = maxScroll;
-                    invalidate();
                 }
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                if (mode == MODE_TAB) {
-                    tab = pendingTab;
-                    rebuild();
-                    invalidate();
-                } else if (mode == MODE_ROW && pendingMod != null && e.getActionMasked() == MotionEvent.ACTION_UP) {
-                    int idx = indexOf(pendingMod);
-                    if (idx >= 0) {
-                        states[idx] = !states[idx];
-                        listener.onToggle(pendingMod, states[idx]);
-                        invalidate();
+                if (mode == MODE_ROW && pendingMod != null && e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    for (int i = 0; i < ModList.MODS.length; i++) {
+                        if (ModList.MODS[i] == pendingMod) {
+                            states[i] = !states[i];
+                            listener.onToggle(pendingMod, states[i]);
+                            invalidate();
+                            break;
+                        }
                     }
                 }
                 mode = MODE_NONE;

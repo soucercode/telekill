@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        new StateStore(this); // init state.cfg + copy offsets.cfg from assets
+        new StateStore(this); // init state.cfg + copy lag.cfg from assets
         setContentView(buildUi());
     }
 
@@ -71,7 +71,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("36 MODS — Premium • Network Boost\ncom.garena.ffvn (Free Fire VN) • cần root (Magisk)");
+        sub.setText("3 MODS — Fake Lag • TeleKill • Freeze\ncom.garena.ffvn (Free Fire VN) • cần root (Magisk)");
         sub.setTextColor(0xFFFFC857);
         sub.setTextSize(12);
         sub.setPadding(0, dp(4), 0, dp(14));
@@ -104,7 +104,7 @@ public final class MainActivity extends Activity {
             toast("Đã tắt menu nổi");
         }));
 
-        root.addView(btn("SỬA offsets.cfg (offset game)", 0xFF3B2F63, v -> editOffsets()));
+        root.addView(btn("SỬA lag.cfg (thời gian lag)", 0xFF3B2F63, v -> editLag()));
 
         tvEngine = new TextView(this);
         tvEngine.setTextColor(0xFF8695AC);
@@ -118,10 +118,12 @@ public final class MainActivity extends Activity {
         help.setLineSpacing(dp(3), 1f);
         help.setText("HƯỚNG DẪN NHANH\n"
                 + "• Bước 1 → cấp quyền overlay.\n"
-                + "• Bước 2 → cấp root (Magisk) cho app, engine sẽ attach vào com.garena.ffvn đang chạy.\n"
-                + "• Mở Free Fire VN, kéo menu nổi và bật mod.\n"
-                + "• Offset của game nằm trong file offsets.cfg (mở bằng adb push kéo vào thư mục files của app).\n"
-                + "• Xem README.md trong source để biết ý nghĩa từng key offset và cách lấy từ dump.cs.");
+                + "• Bước 2 → cấp root (Magisk) cho app; engine chạy nền chờ game com.garena.ffvn.\n"
+                + "• Mở Free Fire VN, chạm bong bóng logo để hiện menu, bật Fake Lag / TeleKill / Freeze.\n"
+                + "• Fake Lag: ping WiFi nhảy ~800-900ms, địch khựng lại để bạn bắn.\n"
+                + "• TeleKill: địch thấy bạn đứng im ở chỗ cũ, bạn vẫn chạy bắn bình thường.\n"
+                + "• Freeze: địch đơ lại trên màn hình bạn để bạn bắn.\n"
+                + "• Chỉnh thời gian lag trong lag.cfg (nút SỬA lag.cfg) nếu muốn nặng/nhẹ hơn.");
         root.addView(help);
         return sv;
     }
@@ -164,18 +166,18 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         boolean overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
-        File off = new File(getFilesDir(), StateStore.OFFSETS_FILE);
+        File cfg = new File(getFilesDir(), StateStore.LAG_FILE);
         String daemonLog = readSmall(new File(getFilesDir(), "daemon.log"), 400);
         String status = readSmall(new File(getFilesDir(), "status.txt"), 300);
         tvStatus.setText("Quyền overlay: " + (overlay ? "OK" : "CHƯA CÓ")
                 + "\nRoot: kiểm tra khi bấm Bước 2"
-                + "\nOffsets: " + off.getAbsolutePath()
+                + "\nCấu hình lag: " + cfg.getAbsolutePath()
                 + "\n\n[status.txt]\n" + (status.isEmpty() ? "(chưa có)" : status)
                 + "\n\n[daemon.log]\n" + (daemonLog.isEmpty() ? "(chưa có)" : daemonLog));
     }
 
-    private void editOffsets() {
-        final File f = StateStore.ensureOffsets(this);
+    private void editLag() {
+        final File f = StateStore.ensureLag(this);
         EditText et = new EditText(this);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -187,12 +189,12 @@ public final class MainActivity extends Activity {
         fl.setPadding(pad, pad, pad, pad);
         fl.addView(et);
         new AlertDialog.Builder(this)
-                .setTitle("offsets.cfg")
+                .setTitle("lag.cfg")
                 .setView(fl)
                 .setPositiveButton("LƯU", (d, w) -> {
                     try (FileOutputStream fo = new FileOutputStream(f)) {
                         fo.write(et.getText().toString().getBytes(StandardCharsets.UTF_8));
-                        toast("Đã lưu offsets.cfg — engine tự nạp lại");
+                        toast("Đã lưu lag.cfg — engine tự nạp lại");
                     } catch (Exception e) {
                         toast("Lỗi ghi: " + e);
                     }

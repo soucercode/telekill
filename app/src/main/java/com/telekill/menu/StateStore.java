@@ -17,7 +17,7 @@ import java.util.Map;
 public final class StateStore {
 
     public static final String STATE_FILE = "state.cfg";
-    public static final String OFFSETS_FILE = "offsets.cfg";
+    public static final String LAG_FILE = "lag.cfg";
 
     private final File file;
     private final LinkedHashMap<String, String> values = new LinkedHashMap<>();
@@ -27,33 +27,16 @@ public final class StateStore {
         for (ModList.Mod m : ModList.MODS) {
             values.put(m.key, "0");
         }
-        values.put("tele_x", "0");
-        values.put("tele_y", "0");
-        values.put("tele_z", "0");
-        values.put("tele_near", "0");
         flush();
-        ensureOffsets(ctx);
+        ensureLag(ctx);
     }
 
     public synchronized boolean getBool(String key) {
         return "1".equals(values.get(key));
     }
 
-    public synchronized float getFloat(String key) {
-        try {
-            return Float.parseFloat(values.get(key));
-        } catch (Exception e) {
-            return 0f;
-        }
-    }
-
     public synchronized void setBool(String key, boolean on) {
         values.put(key, on ? "1" : "0");
-        flush();
-    }
-
-    public synchronized void set(String key, String value) {
-        values.put(key, value == null ? "" : value);
         flush();
     }
 
@@ -82,13 +65,13 @@ public final class StateStore {
         }
     }
 
-    /** Copy offsets.cfg mau tu assets ra filesDir neu chua co. */
-    public static File ensureOffsets(Context ctx) {
-        File out = new File(ctx.getFilesDir(), OFFSETS_FILE);
+    /** Copy lag.cfg mau tu assets ra filesDir neu chua co. */
+    public static File ensureLag(Context ctx) {
+        File out = new File(ctx.getFilesDir(), LAG_FILE);
         if (out.exists() && out.length() > 0) {
             return out;
         }
-        try (InputStream in = ctx.getAssets().open("offsets.cfg");
+        try (InputStream in = ctx.getAssets().open("lag.cfg");
              FileOutputStream fos = new FileOutputStream(out)) {
             byte[] buf = new byte[8192];
             int n;
