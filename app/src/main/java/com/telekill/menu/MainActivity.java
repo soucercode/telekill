@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -71,7 +72,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("3 MODS — Fake Lag • TeleKill • Freeze\ncom.garena.ffvn (Free Fire VN) • cần root (Magisk)");
+        sub.setText("3 MODS — Fake Lag • TeleKill • Freeze\ncom.garena.ffvn (Free Fire VN) • root (iptables) hoặc KHÔNG root (VPN)");
         sub.setTextColor(0xFFFFC857);
         sub.setTextSize(12);
         sub.setPadding(0, dp(4), 0, dp(14));
@@ -92,11 +93,16 @@ public final class MainActivity extends Activity {
             }
         }));
 
-        root.addView(btn("2. BẬT MENU + ENGINE (ROOT)", 0xFF00B8D4, v -> startAll()));
+        root.addView(btn("2. BẬT MENU + ENGINE (ROOT / TỰ ĐỘNG)", 0xFF00B8D4, v -> startAll()));
+
+        root.addView(btn("BẬT CHẾ ĐỘ VPN (KHÔNG CẦN ROOT)", 0xFF1B8A5A, v -> startVpnFlow()));
 
         root.addView(btn("3. DỪNG ENGINE", 0xFFFF2D6F, v -> new Thread(() -> {
             final String out = RootShell.stopDaemon();
-            runOnUiThread(() -> toast("Đã dừng: " + out));
+            runOnUiThread(() -> {
+                stopService(new Intent(this, LagVpnService.class));
+                toast("Đã dừng engine: " + out);
+            });
         }).start()));
 
         root.addView(btn("DỪNG MENU NỔI", 0xFF2B3648, v -> {
@@ -118,9 +124,10 @@ public final class MainActivity extends Activity {
         help.setLineSpacing(dp(3), 1f);
         help.setText("HƯỚNG DẪN NHANH\n"
                 + "• Bước 1 → cấp quyền overlay.\n"
-                + "• Bước 2 → cấp root (Magisk) cho app; engine chạy nền chờ game com.garena.ffvn.\n"
-                + "• Sau khi bật engine, 3 nút nổi LAG / TK / FRZ hiện ngay trên màn hình: chạm 1 lần để bật/tắt, kéo để di chuyển, không cần mở menu.\n"
-                + "• Fake Lag (LAG): ping WiFi nhảy ~800-900ms, địch khựng lại để bạn bắn.\n"
+                + "• Bước 2 → có root thì chạy engine iptables; máy không root sẽ tự chuyển sang chế độ VPN (không cần root) và hỏi quyền VPN — bấm OK.\n"
+                + "• Máy không root có thể bấm thẳng nút BẬT CHẾ ĐỘ VPN (KHÔNG CẦN ROOT).\n"
+                + "• 3 nút nổi LAG / TK / FRZ hiện ngay trên màn hình: chạm 1 lần để bật/tắt, kéo để di chuyển.\n"
+                + "• Fake Lag (LAG): ping nhảy ~800-900ms, địch khựng lại để bạn bắn.\n"
                 + "• TeleKill (TK): địch thấy bạn đứng im ở chỗ cũ, bạn vẫn chạy bắn bình thường.\n"
                 + "• Freeze (FRZ): địch đơ lại trên màn hình bạn để bạn bắn.\n"
                 + "• Chỉnh thời gian lag trong lag.cfg (nút SỬA lag.cfg) nếu muốn nặng/nhẹ hơn.");
@@ -153,15 +160,57 @@ public final class MainActivity extends Activity {
         Intent i = new Intent(this, MenuService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
         else startService(i);
-        tvEngine.setText("Đang xin root và chạy engine...");
+        tvEngine.setText("Đang kiểm tra root...");
         new Thread(() -> {
             final boolean root = RootShell.isRoot();
-            final String out = root ? RootShell.startDaemon(this) : "Không có root (su thất bại)";
-            runOnUiThread(() -> {
-                tvEngine.setText(root ? ("Đã chạy engine (root).\n" + out) : out);
-                refresh();
-            });
+            if (root) {
+                final String out = RootShell.startDaemon(this);
+                runOnUiThread(() -> {
+                    tvEngine.setText("Đã chạy engine ROOT (iptables).\n" + out);
+                    refresh();
+                });
+            } else {
+                runOnUiThread(() -> {
+                    tvEngine.setText("Không có root → dùng chế độ VPN (không cần root).");
+                    startVpnFlow();
+                    refresh();
+                });
+            }
         }).start();
+    }
+
+    private static final int REQ_VPN = 1001;
+
+    /** Xin quyền VPN (nếu chưa có) rồi bật LagVpnService. */
+    private void startVpnFlow() {
+        try {
+            Intent prep = VpnService.prepare(this);
+            if (prep != null) {
+                toast("Hãy đồng ý cho phép VPN để dùng chế độ không root");
+                startActivityForResult(prep, REQ_VPN);
+            } else {
+                startVpnService();
+            }
+        } catch (Exception e) {
+            toast("Lỗi VPN: " + e);
+        }
+    }
+
+    private void startVpnService() {
+        Intent i = new Intent(this, LagVpnService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
+        else startService(i);
+        tvEngine.setText("Đang chạy engine VPN (không cần root) — bật LAG/TK/FRZ sau khi vào trận.");
+        refresh();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VPN) {
+            if (resultCode == RESULT_OK) startVpnService();
+            else toast("Bạn chưa đồng ý quyền VPN");
+        }
     }
 
     private void refresh() {
@@ -170,6 +219,7 @@ public final class MainActivity extends Activity {
         String daemonLog = readSmall(new File(getFilesDir(), "daemon.log"), 1200);
         String status = readSmall(new File(getFilesDir(), "status.txt"), 300);
         tvStatus.setText("Quyền overlay: " + (overlay ? "OK" : "CHƯA CÓ")
+                + "\nQuyền VPN: " + (VpnService.prepare(this) == null ? "OK" : "chưa cấp")
                 + "\nRoot: kiểm tra khi bấm Bước 2"
                 + "\nCấu hình lag: " + cfg.getAbsolutePath()
                 + "\n\n[status.txt]\n" + (status.isEmpty() ? "(chưa có)" : status)

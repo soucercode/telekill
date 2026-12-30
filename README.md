@@ -8,9 +8,11 @@ Menu nổi Android (Java + C/NDK) với **đúng 3 mods** cho Free Fire VN (`com
 | 2 | `telekill` | **TeleKill** | Giữ gần như liên tục vị trí cũ gửi lên server → địch thấy bạn đứng im một chỗ, bạn vẫn chạy bắn bình thường |
 | 3 | `freeze` | **Freeze** | Chặn cả chiều nhận → kẻ địch đứng đơ trên màn hình bạn để bạn bắn |
 
-Toàn bộ 3 mod chạy ở **tầng mạng bằng iptables** (root), **không cần offset / không cần `libil2cpp.so`**, nên dùng được trên mọi điện thoại Android đã root (Magisk / KernelSU / APatch) và mọi phiên bản Free Fire VN.
+Toàn bộ 3 mod có **2 engine**:
+- **Có root**: engine C chặn UDP qua `iptables` (theo UID game hoặc theo cổng UDP) — chặn được cả TCP/UDP, mọi lúc.
+- **Không root**: engine **VPN cục bộ** (`LagVpnService`, dùng `VpnService` của Android, không cần server ngoài, không cần root). VPN chỉ bắt lưu lượng của đúng app `com.garena.ffvn`, rồi relay UDP + TCP qua socket được `protect()` và áp đúng lịch lag của từng mod. Máy có root vẫn có thể chọn tay nút **BẬT CHẾ ĐỘ VPN** nếu muốn.
 
-> Yêu cầu: **root (Magisk / KernelSU / APatch)**. App dùng `su` để chạy `RootDaemon` bằng `app_process`, sau đó nạp `libtelekill.so`; daemon tự tìm UID + cổng UDP của game và chèn/xoá rule `iptables` theo nhịp lag.
+> Root là tuỳ chọn: có root → iptables; không root → tự chuyển sang VPN và hỏi quyền VPN (bấm OK).
 
 ---
 
@@ -100,7 +102,9 @@ Workflow cài sẵn: JDK 17, Android SDK 34, NDK `26.1.10909125`, CMake `3.22.1`
 
 1. Cài APK, mở app **Telekill FF VN**.
 2. Bấm **1. CẤP QUYỀN HIỂN THỊ TRÊN APP KHÁC** → bật trong Settings.
-3. Bấm **2. BẬT MENU + ENGINE (ROOT)** → cấp root cho `su` (Magisk hiện popup).
+3. Bấm **2. BẬT MENU + ENGINE (ROOT / TỰ ĐỘNG)**:
+   - Máy **có root** → cấp root cho `su` (Magisk hiện popup) → chạy engine iptables.
+   - Máy **không root** → tự chuyển sang chế độ VPN, hiện hộp thoại xin quyền VPN → bấm **OK**. (Hoặc bấm thẳng nút **BẬT CHẾ ĐỘ VPN (KHÔNG CẦN ROOT)**.)
 4. Mở Free Fire VN (`com.garena.ffvn`). Trên màn hình luôn có:
    - **3 nút nổi `LAG` / `TK` / `FRZ`** (mép phải): **chạm 1 lần = bật/tắt ngay mod đó** (không cần mở menu), nút sáng xanh = đang bật; **kéo** để di chuyển cả thanh.
    - **Bong bóng logo**: **Chạm** → hiện/ẩn panel menu + mở Free Fire VN; **Giữ** → mở Free Fire VN; **Kéo** → di chuyển.
@@ -131,9 +135,16 @@ Sửa trực tiếp trong app (nút **SỬA lag.cfg**) hoặc `adb push`; engine
 
 Giới hạn an toàn: mỗi giá trị bị kẹp trong khoảng 10–6000ms.
 
-## 6. Giới hạn & lưu ý thật
+## 6. Chế độ không root (VPN) — giới hạn thật
 
-- **Bắt buộc root** và thiết bị phải có `iptables` (hầu hết ROM Android đều có `/system/bin/iptables`; hỗ trợ thêm `ip6tables` nếu có).
+- VPN cục bộ bắt toàn bộ IPv4 của app game trong lúc bật engine (UDP gameplay/DNS + TCP lobby). Khi ở trong trận, bạn có thể bật/tắt LAG/TK/FRZ bằng 3 nút nổi.
+- Relay TCP trong `LagVpnService.java` là bản gọn (đủ cho các request HTTP/API ngắn). Nếu game có luồng TCP dài/đặc biệt bị đứng, hãy **bật engine VPN sau khi đã vào trận** (lúc đó gameplay chủ yếu là UDP).
+- Chỉ hỗ trợ IPv4 trong VPN; mạng IPv6-only có thể không vào được game khi bật VPN.
+- Khi tắt hết mod, VPN vẫn được duy trì để có thể bật lại ngay bằng 3 nút nổi; bấm **3. DỪNG ENGINE** (hoặc tắt VPN trong Settings) để gỡ hoàn toàn.
+
+## 7. Giới hạn & lưu ý thật
+
+- Chế độ root **bắt buộc thiết bị có `iptables`** (hầu hết ROM Android đều có `/system/bin/iptables`; hỗ trợ thêm `ip6tables` nếu có).
 - Nếu kernel/ROM không hỗ trợ `-m owner --uid-owner`, engine tự fallback sang rule theo cổng UDP của game (`OUTPUT -p udp --sport` / `INPUT -p udp --dport`), dò cổng mỗi giây. Nếu vẫn thất bại, `daemon.log`/`status.txt` báo `iptables that bai` / `chua co cong UDP game`.
 - Nếu daemon bị kill cứng (`kill -9`) đúng lúc đang drop, rule có thể còn sót; bấm **DỪNG ENGINE** hoặc khởi động lại engine để engine tự dọn (`-F/-X` chain).
 - Free Fire dùng UDP cho gameplay; nếu game chuyển sang giao thức khác thì lag engine không tác dụng.
