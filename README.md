@@ -101,13 +101,14 @@ Workflow cài sẵn: JDK 17, Android SDK 34, NDK `26.1.10909125`, CMake `3.22.1`
 1. Cài APK, mở app **Telekill FF VN**.
 2. Bấm **1. CẤP QUYỀN HIỂN THỊ TRÊN APP KHÁC** → bật trong Settings.
 3. Bấm **2. BẬT MENU + ENGINE (ROOT)** → cấp root cho `su` (Magisk hiện popup).
-4. Mở Free Fire VN (`com.garena.ffvn`). Bong bóng **logo ảnh** nổi luôn hiển thị:
-   - **Chạm** bong bóng khi menu đang ẩn → hiện menu + mở Free Fire VN; chạm lần nữa → ẩn menu.
-   - **Giữ** bong bóng → mở Free Fire VN.
-   - **Kéo** bong bóng / kéo thanh tiêu đề menu để di chuyển.
-5. Vào trận, bật/tắt **Fake Lag / TeleKill / Freeze**. Trạng thái ghi vào `files/state.cfg`, engine đọc lại mỗi tick.
+4. Mở Free Fire VN (`com.garena.ffvn`). Trên màn hình luôn có:
+   - **3 nút nổi `LAG` / `TK` / `FRZ`** (mép phải): **chạm 1 lần = bật/tắt ngay mod đó** (không cần mở menu), nút sáng xanh = đang bật; **kéo** để di chuyển cả thanh.
+   - **Bong bóng logo**: **Chạm** → hiện/ẩn panel menu + mở Free Fire VN; **Giữ** → mở Free Fire VN; **Kéo** → di chuyển.
+   - Trong panel: kéo thanh tiêu đề để di chuyển, chạm dòng để bật/tắt.
+5. Vào trận, bật/tắt **Fake Lag / TeleKill / Freeze** bằng 3 nút nổi. Trạng thái ghi vào `files/state.cfg`, engine đọc lại mỗi tick.
 6. Footer menu + `files/status.txt` báo trạng thái, ví dụ:
    `attached=1 pid=12345 uid=10321 on=1 out=1 in=0 ports=3 | fakelag=1 telekill=0 freeze=0 | ok`
+   Nếu lỗi, `daemon.log` (hiện trong app) ghi rõ lý do: `[telekill] rules FAILED: ...`.
 
 ## 5. `lag.cfg` — chỉnh độ lag
 
@@ -133,7 +134,7 @@ Giới hạn an toàn: mỗi giá trị bị kẹp trong khoảng 10–6000ms.
 ## 6. Giới hạn & lưu ý thật
 
 - **Bắt buộc root** và thiết bị phải có `iptables` (hầu hết ROM Android đều có `/system/bin/iptables`; hỗ trợ thêm `ip6tables` nếu có).
-- Nếu kernel/ROM không hỗ trợ `-m owner --uid-owner`, `status.txt` sẽ báo `iptables owner match that bai` — khi đó cách ly theo UID không chạy được.
+- Nếu kernel/ROM không hỗ trợ `-m owner --uid-owner`, engine tự fallback sang rule theo cổng UDP của game (`OUTPUT -p udp --sport` / `INPUT -p udp --dport`), dò cổng mỗi giây. Nếu vẫn thất bại, `daemon.log`/`status.txt` báo `iptables that bai` / `chua co cong UDP game`.
 - Nếu daemon bị kill cứng (`kill -9`) đúng lúc đang drop, rule có thể còn sót; bấm **DỪNG ENGINE** hoặc khởi động lại engine để engine tự dọn (`-F/-X` chain).
 - Free Fire dùng UDP cho gameplay; nếu game chuyển sang giao thức khác thì lag engine không tác dụng.
 - Can thiệp mạng/bộ nhớ có thể bị anti-cheat phát hiện → tự chịu trách nhiệm với tài khoản.

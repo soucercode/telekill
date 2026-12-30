@@ -7,6 +7,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -18,6 +20,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
@@ -26,20 +30,27 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Foreground service:
- *  - Bong bóng logo nổi (icon ảnh) luôn hiển thị: chạm 1 lần = hiện/ẩn menu + mở Free Fire VN (com.garena.ffvn)
- *    khi menu đang ẩn; giữ = mở Free Fire VN; kéo = di chuyển bong bóng.
- *  - Panel menu 3 mods (Fake Lag / TeleKill / Freeze): kéo thanh tiêu đề để di chuyển, ẩn/hiện bằng bong bóng logo.
+ *  - Bong bóng logo nổi: chạm = hiện/ẩn menu + mở Free Fire VN; giữ = mở game; kéo = di chuyển.
+ *  - Thanh 3 icon nút nổi (LAG / TK / FRZ): chạm 1 lần = bật/tắt ngay mod đó (không cần mở menu);
+ *    kéo = di chuyển cả thanh; icon sáng xanh = đang bật.
+ *  - Panel menu 3 mods: kéo thanh tiêu đề để di chuyển, ẩn/hiện bằng bong bóng logo.
  */
 public final class MenuService extends Service {
 
     private static final String CHANNEL_ID = "telekill_menu";
     private static final int NOTIF_ID = 7301;
 
+    private static final String[] QUICK_LABELS = {"LAG", "TK", "FRZ"};
+
     private WindowManager wm;
     private MenuView view;
     private WindowManager.LayoutParams lp;
     private ImageView bubble;
     private WindowManager.LayoutParams lpBubble;
+    private LinearLayout quickBar;
+    private WindowManager.LayoutParams lpQuick;
+    private final TextView[] quickViews = new TextView[ModList.MODS.length];
+    private final boolean[] quickState = new boolean[ModList.MODS.length];
     private StateStore store;
     private boolean menuVisible = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -48,6 +59,7 @@ public final class MenuService extends Service {
         @Override
         public void run() {
             refreshStatus();
+            refreshQuick();
             handler.postDelayed(this, 1000);
         }
     };
@@ -66,6 +78,7 @@ public final class MenuService extends Service {
             @Override
             public void onToggle(ModList.Mod mod, boolean enabled) {
                 store.setBool(mod.key, enabled);
+                refreshQuick();
             }
 
             @Override
@@ -78,8 +91,8 @@ public final class MenuService extends Service {
                 }
             }
         });
-        for (ModList.Mod m : ModList.MODS) {
-            view.setState(m.key, store.getBool(m.key));
+        for (int i = 0; i < ModList.MODS.length; i++) {
+            view.setState(ModList.MODS[i].key, store.getBool(ModList.MODS[i].key));
         }
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -99,6 +112,8 @@ public final class MenuService extends Service {
         }
 
         addBubble(type);
+        addQuickBar(type);
+        refreshQuick();
         handler.post(statusTick);
     }
 
@@ -181,6 +196,114 @@ public final class MenuService extends Service {
         }
     }
 
+    /** Thanh 3 icon nút nổi: chạm = bật/tắt mod ngay, kéo = di chuyển. */
+    private void addQuickBar(int type) {
+        quickBar = new LinearLayout(this);
+        quickBar.setOrientation(LinearLayout.VERTICAL);
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        for (int i = 0; i < ModList.MODS.length; i++) {
+            final int idx = i;
+            TextView tv = new TextView(this);
+            tv.setText(QUICK_LABELS[i]);
+            tv.setTextSize(10f);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setGravity(Gravity.CENTER);
+            tv.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            if (i > 0) plp.topMargin = dp(6);
+            tv.setLayoutParams(plp);
+            tv.setContentDescription(ModList.MODS[i].name);
+            tv.setOnTouchListener(new View.OnTouchListener() {
+                float downRawX, downRawY;
+                int startX, startY;
+                boolean moved;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downRawX = e.getRawX();
+                            downRawY = e.getRawY();
+                            startX = lpQuick.x;
+                            startY = lpQuick.y;
+                            moved = false;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            float dx = e.getRawX() - downRawX;
+                            float dy = e.getRawY() - downRawY;
+                            if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                                moved = true;
+                            }
+                            if (moved) {
+                                lpQuick.x = startX + (int) dx;
+                                lpQuick.y = startY + (int) dy;
+                                try {
+                                    wm.updateViewLayout(quickBar, lpQuick);
+                                } catch (Exception ignored) {
+                                }
+                            }
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                            if (!moved) toggleQuick(idx);
+                            return true;
+                        case MotionEvent.ACTION_CANCEL:
+                            return true;
+                    }
+                    return true;
+                }
+            });
+            quickViews[i] = tv;
+            quickBar.addView(tv);
+        }
+
+        lpQuick = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        lpQuick.gravity = Gravity.TOP | Gravity.START;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        lpQuick.x = dm.widthPixels - dp(64);
+        lpQuick.y = dp(200);
+        try {
+            wm.addView(quickBar, lpQuick);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void toggleQuick(int idx) {
+        if (idx < 0 || idx >= ModList.MODS.length) return;
+        ModList.Mod m = ModList.MODS[idx];
+        boolean on = !store.getBool(m.key);
+        store.setBool(m.key, on);
+        if (view != null) view.setState(m.key, on);
+        paintQuick(idx, on);
+        Toast.makeText(this, m.name + (on ? ": BẬT" : ": TẮT"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void paintQuick(int idx, boolean on) {
+        TextView tv = quickViews[idx];
+        if (tv == null) return;
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(on ? 0xFF00E5FF : 0xE60A0F1B);
+        g.setStroke(dp(2), on ? 0xFFFFFFFF : 0xFF00E5FF);
+        tv.setBackground(g);
+        tv.setTextColor(on ? 0xFF04121A : 0xFF00E5FF);
+        quickState[idx] = on;
+    }
+
+    private void refreshQuick() {
+        if (store == null) return;
+        for (int i = 0; i < ModList.MODS.length; i++) {
+            boolean on = store.getBool(ModList.MODS[i].key);
+            if (on != quickState[i] || quickViews[i].getBackground() == null) {
+                paintQuick(i, on);
+            }
+        }
+    }
+
     /** Chạm bong bóng: đang hiện menu -> ẩn; đang ẩn -> hiện menu + mở Free Fire VN. */
     private void onBubbleTap() {
         if (menuVisible) {
@@ -231,7 +354,7 @@ public final class MenuService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         b.setContentTitle("Telekill FF VN")
-                .setContentText("Menu 3 mods đang chạy • chạm logo để hiện/ẩn")
+                .setContentText("3 nút nổi LAG / TK / FRZ đang chạy • chạm để bật/tắt")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true);
         startForeground(NOTIF_ID, b.build());
@@ -285,6 +408,13 @@ public final class MenuService extends Service {
             } catch (Exception ignored) {
             }
             bubble = null;
+        }
+        if (quickBar != null) {
+            try {
+                wm.removeView(quickBar);
+            } catch (Exception ignored) {
+            }
+            quickBar = null;
         }
         super.onDestroy();
     }

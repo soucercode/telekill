@@ -73,6 +73,14 @@ void tk_lag_init(tk_lag *l) {
     if (!l->v4 && !l->v6) snprintf(l->err, sizeof(l->err), "khong thay iptables");
 }
 
+/*
+ * Cài rule cho 1 binary (iptables hoặc ip6tables):
+ *  1) Thử cách chuẩn: OUTPUT -m owner --uid-owner <uid> -p udp -j TK_OUT  (bắt mọi UDP của game)
+ *  2) Nếu kernel/ROM không có -m owner: fallback theo cổng UDP đã dò được:
+ *        OUTPUT -p udp --sport <port> -j TK_OUT
+ *        INPUT  -p udp --dport <port> -j TK_IN
+ * Trả về 0 nếu outbound đã chặn được (owner hoặc sport), -1 nếu không.
+ */
 static int install_one(const char *bin, int uid, const int *ports, int nports) {
     char uidb[16];
     snprintf(uidb, sizeof(uidb), "%d", uid);
@@ -91,17 +99,33 @@ static int install_one(const char *bin, int uid, const int *ports, int nports) {
     ipt(bin, a_del_jump);
     const char *a_add_jump[] = {"-w", "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", uidb,
                                 "-p", "udp", "-j", "TK_OUT", NULL};
-    if (ipt(bin, a_add_jump) != 0) return -1;
+    int owner_ok = (ipt(bin, a_add_jump) == 0);
 
+    int out_ok = owner_ok;
+    int added = 0;
     for (int i = 0; i < nports && i < TK_MAX_PORTS; i++) {
         if (ports[i] <= 0) continue;
         char pb[8];
         snprintf(pb, sizeof(pb), "%d", ports[i]);
+
         const char *a_del_in[] = {"-w", "-D", "INPUT", "-p", "udp", "--dport", pb, "-j", "TK_IN", NULL};
-        const char *a_add_in[] = {"-w", "-A", "INPUT", "-p", "udp", "--dport", pb, "-j", "TK_IN", NULL};
+        const char *a_del_out[] = {"-w", "-D", "OUTPUT", "-p", "udp", "--sport", pb, "-j", "TK_OUT", NULL};
         ipt(bin, a_del_in);
-        ipt(bin, a_add_in);
+        ipt(bin, a_del_out);
+
+        const char *a_add_in[] = {"-w", "-A", "INPUT", "-p", "udp", "--dport", pb, "-j", "TK_IN", NULL};
+        if (ipt(bin, a_add_in) == 0) added++;
+
+        if (!owner_ok) {
+            const char *a_add_out[] = {"-w", "-A", "OUTPUT", "-p", "udp", "--sport", pb, "-j", "TK_OUT", NULL};
+            if (ipt(bin, a_add_out) == 0) {
+                out_ok = 1;
+                added++;
+            }
+        }
     }
+    if (!out_ok && !added) return -1;
+    if (!out_ok) return -1;
     return 0;
 }
 
@@ -124,7 +148,9 @@ static void remove_one(const char *bin, int uid, const int *ports, int nports) {
         char pb[8];
         snprintf(pb, sizeof(pb), "%d", ports[i]);
         const char *a_in[] = {"-w", "-D", "INPUT", "-p", "udp", "--dport", pb, "-j", "TK_IN", NULL};
+        const char *a_out[] = {"-w", "-D", "OUTPUT", "-p", "udp", "--sport", pb, "-j", "TK_OUT", NULL};
         ipt(bin, a_in);
+        ipt(bin, a_out);
     }
     const char *a_f1[] = {"-w", "-F", "TK_OUT", NULL};
     const char *a_x1[] = {"-w", "-X", "TK_OUT", NULL};
@@ -150,7 +176,8 @@ int tk_lag_install(tk_lag *l, int uid, const int *ports, int nports) {
     }
     if (!ok4 && !ok6) {
         if (!l->v4 && !l->v6) snprintf(l->err, sizeof(l->err), "khong thay iptables");
-        else snprintf(l->err, sizeof(l->err), "iptables owner match that bai");
+        else if (nports <= 0) snprintf(l->err, sizeof(l->err), "chua co cong UDP game");
+        else snprintf(l->err, sizeof(l->err), "iptables that bai");
         l->uid = 0;
         l->installed = 0;
         l->nports = 0;

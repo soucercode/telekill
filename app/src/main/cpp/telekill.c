@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,16 @@ static volatile sig_atomic_t g_stop = 0;
 static void on_signal(int sig) {
     (void) sig;
     g_stop = 1;
+}
+
+static void logmsg(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "[telekill] ");
+    vfprintf(stderr, fmt, ap);
+    fprintf(stderr, "\n");
+    fflush(stderr);
+    va_end(ap);
 }
 
 static long long now_ms(void) {
@@ -111,6 +122,8 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
 
     tk_lag lag;
     tk_lag_init(&lag);
+    logmsg("started, iptables=%s ip6tables=%s target=%s", lag.v4 ? lag.bin4 : "none",
+           lag.v6 ? lag.bin6 : "none", pkg);
 
     int pid = 0, uid = -1;
     int ports[TK_MAX_PORTS];
@@ -121,6 +134,8 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
     long long since_f = 0, since_t = 0, since_z = 0;
     int prev_f = 0, prev_t = 0, prev_z = 0;
     int seen_pid = -1;
+    int was_active = 0;
+    int prev_dout = 0, prev_din = 0;
 
     while (!g_stop) {
         long long now = now_ms();
@@ -129,9 +144,9 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
             tk_kv_load(&cfg, cfg_path);
             cfg_mtime = (long) sb.st_mtime;
         }
-        tk_phase fl = load_phase(&cfg, "fakelag", 700, 350);
-        tk_phase tk = load_phase(&cfg, "telekill", 900, 100);
-        tk_phase fz = load_phase(&cfg, "freeze", 800, 200);
+        tk_phase fl = load_phase(&cfg, "fakelag", 800, 250);
+        tk_phase tk = load_phase(&cfg, "telekill", 950, 50);
+        tk_phase fz = load_phase(&cfg, "freeze", 900, 150);
 
         tk_kv_load(&state, state_path);
         int on_f = tk_kv_i64(&state, "fakelag", 0) != 0;
@@ -153,6 +168,8 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
             if (pid != seen_pid) {
                 seen_pid = pid;
                 if (lag.installed) tk_lag_remove(&lag);
+                if (pid > 0) logmsg("game pid=%d uid=%d", pid, uid);
+                else logmsg("game chua chay (%s)", pkg);
             }
         }
         if (pid > 0 && uid < 0) uid = tk_uid_of(pid);
@@ -160,9 +177,19 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
         if (pid > 0 && uid >= 0 && now >= next_scan) {
             int np[TK_MAX_PORTS];
             int nn = tk_game_udp_ports(pid, uid, np, TK_MAX_PORTS);
+            for (int i = 1; i < nn; i++) {
+                int v = np[i];
+                int j = i - 1;
+                while (j >= 0 && np[j] > v) {
+                    np[j + 1] = np[j];
+                    j--;
+                }
+                np[j + 1] = v;
+            }
             if (lag.installed && (lag.uid != uid || !same_ports(&lag, np, nn))) {
                 tk_lag_set_drop(&lag, 0, 0);
                 tk_lag_remove(&lag);
+                prev_dout = prev_din = 0;
             }
             memcpy(ports, np, sizeof(int) * (size_t) nn);
             nports = nn;
@@ -172,21 +199,39 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
         int dout = 0, din = 0;
         if (on_f && phase_drop(&fl, now - since_f)) dout = 1;
         if (on_t && phase_drop(&tk, now - since_t)) dout = 1;
-        if (on_z) {
-            if (phase_drop(&fz, now - since_z)) {
-                dout = 1;
-                din = 1;
-            }
+        if (on_z && phase_drop(&fz, now - since_z)) {
+            dout = 1;
+            din = 1;
         }
 
         if (any) {
             if (uid >= 0 && !lag.installed) {
-                tk_lag_install(&lag, uid, ports, nports);
+                int rc = tk_lag_install(&lag, uid, ports, nports);
+                if (rc == 0) logmsg("rules OK uid=%d ports=%d%s", uid, nports,
+                                    lag.v4 ? "" : " (chi ip6tables)");
+                else logmsg("rules FAILED: %s", lag.err[0] ? lag.err : "?");
+                prev_dout = prev_din = 0;
             }
-            if (lag.installed) tk_lag_set_drop(&lag, dout, din);
-        } else if (lag.installed) {
-            tk_lag_set_drop(&lag, 0, 0);
-            tk_lag_remove(&lag);
+            if (lag.installed) {
+                tk_lag_set_drop(&lag, dout, din);
+                if (dout != prev_dout || din != prev_din) {
+                    logmsg("drop out=%d in=%d", dout, din);
+                    prev_dout = dout;
+                    prev_din = din;
+                }
+            }
+            was_active = 1;
+        } else {
+            if (lag.installed) {
+                tk_lag_set_drop(&lag, 0, 0);
+                tk_lag_remove(&lag);
+                prev_dout = prev_din = 0;
+                logmsg("mods off -> rules removed");
+            }
+            if (was_active) {
+                logmsg("tat het mod");
+                was_active = 0;
+            }
         }
 
         if (now - last_status >= 250) {
@@ -204,6 +249,7 @@ JNIEXPORT jint JNICALL Java_com_telekill_menu_RootDaemon_nativeRun(JNIEnv *env, 
     }
 
     tk_lag_remove(&lag);
+    logmsg("stopped");
     write_status(dir, 0, -1, 0, 0, 0, &lag, 0, 0, 0, "stopped");
     return 0;
 }

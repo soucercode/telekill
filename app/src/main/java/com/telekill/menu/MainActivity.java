@@ -119,10 +119,10 @@ public final class MainActivity extends Activity {
         help.setText("HƯỚNG DẪN NHANH\n"
                 + "• Bước 1 → cấp quyền overlay.\n"
                 + "• Bước 2 → cấp root (Magisk) cho app; engine chạy nền chờ game com.garena.ffvn.\n"
-                + "• Mở Free Fire VN, chạm bong bóng logo để hiện menu, bật Fake Lag / TeleKill / Freeze.\n"
-                + "• Fake Lag: ping WiFi nhảy ~800-900ms, địch khựng lại để bạn bắn.\n"
-                + "• TeleKill: địch thấy bạn đứng im ở chỗ cũ, bạn vẫn chạy bắn bình thường.\n"
-                + "• Freeze: địch đơ lại trên màn hình bạn để bạn bắn.\n"
+                + "• Sau khi bật engine, 3 nút nổi LAG / TK / FRZ hiện ngay trên màn hình: chạm 1 lần để bật/tắt, kéo để di chuyển, không cần mở menu.\n"
+                + "• Fake Lag (LAG): ping WiFi nhảy ~800-900ms, địch khựng lại để bạn bắn.\n"
+                + "• TeleKill (TK): địch thấy bạn đứng im ở chỗ cũ, bạn vẫn chạy bắn bình thường.\n"
+                + "• Freeze (FRZ): địch đơ lại trên màn hình bạn để bạn bắn.\n"
                 + "• Chỉnh thời gian lag trong lag.cfg (nút SỬA lag.cfg) nếu muốn nặng/nhẹ hơn.");
         root.addView(help);
         return sv;
@@ -167,7 +167,7 @@ public final class MainActivity extends Activity {
     private void refresh() {
         boolean overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
         File cfg = new File(getFilesDir(), StateStore.LAG_FILE);
-        String daemonLog = readSmall(new File(getFilesDir(), "daemon.log"), 400);
+        String daemonLog = readSmall(new File(getFilesDir(), "daemon.log"), 1200);
         String status = readSmall(new File(getFilesDir(), "status.txt"), 300);
         tvStatus.setText("Quyền overlay: " + (overlay ? "OK" : "CHƯA CÓ")
                 + "\nRoot: kiểm tra khi bấm Bước 2"
