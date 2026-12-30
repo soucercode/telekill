@@ -2,6 +2,7 @@
 #include "kv.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static tk_kv g_kv;
