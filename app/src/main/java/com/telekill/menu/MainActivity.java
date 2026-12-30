@@ -180,20 +180,43 @@ public final class MainActivity extends Activity {
     }
 
     private static final int REQ_VPN = 1001;
+    private boolean menuWasRunning = false;
 
-    /** Xin quyền VPN (nếu chưa có) rồi bật LagVpnService. */
+    private void startMenuService() {
+        Intent i = new Intent(this, MenuService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
+        else startService(i);
+    }
+
+    /**
+     * Xin quyền VPN rồi bật LagVpnService.
+     * Trước khi mở hộp thoại hệ thống: tạm dừng MenuService để gỡ HẾT cửa sổ nổi
+     * (bong bóng, 3 nút, panel) — tránh overlay che/chặn cảm ứng nút OK của hộp thoại VPN.
+     */
     private void startVpnFlow() {
-        try {
-            Intent prep = VpnService.prepare(this);
-            if (prep != null) {
-                toast("Hãy đồng ý cho phép VPN để dùng chế độ không root");
-                startActivityForResult(prep, REQ_VPN);
-            } else {
-                startVpnService();
+        menuWasRunning = true;
+        stopService(new Intent(this, MenuService.class));
+        handler.postDelayed(() -> {
+            try {
+                Intent prep = VpnService.prepare(this);
+                if (prep != null) {
+                    toast("Bấm OK trên hộp thoại VPN của Android để đồng ý");
+                    startActivityForResult(prep, REQ_VPN);
+                } else {
+                    startVpnService();
+                    if (menuWasRunning) {
+                        menuWasRunning = false;
+                        startMenuService();
+                    }
+                }
+            } catch (Exception e) {
+                toast("Lỗi VPN: " + e);
+                if (menuWasRunning) {
+                    menuWasRunning = false;
+                    startMenuService();
+                }
             }
-        } catch (Exception e) {
-            toast("Lỗi VPN: " + e);
-        }
+        }, 350);
     }
 
     private void startVpnService() {
@@ -212,8 +235,15 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_VPN) {
-            if (resultCode == RESULT_OK) startVpnService();
-            else toast("Bạn chưa đồng ý quyền VPN");
+            if (resultCode == RESULT_OK) {
+                startVpnService();
+            } else {
+                toast("Bạn chưa đồng ý quyền VPN");
+            }
+            if (menuWasRunning) {
+                menuWasRunning = false;
+                startMenuService();
+            }
         }
     }
 

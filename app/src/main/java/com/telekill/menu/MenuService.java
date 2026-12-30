@@ -104,12 +104,8 @@ public final class MenuService extends Service {
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = dp(8);
         lp.y = dp(110);
-        try {
-            wm.addView(view, lp);
-            view.setVisibility(View.GONE); // ẩn ban đầu, bong bóng logo điều khiển
-            menuVisible = false;
-        } catch (Exception ignored) {
-        }
+        // Panel được thêm vào WindowManager khi bấm bong bóng (tránh cửa sổ vô hình chặn cảm ứng hộp thoại hệ thống)
+        menuVisible = false;
 
         addBubble(type);
         addQuickBar(type);
@@ -315,15 +311,21 @@ public final class MenuService extends Service {
     }
 
     private void showMenu() {
-        if (view != null) {
-            view.setVisibility(View.VISIBLE);
-            menuVisible = true;
+        if (view != null && !menuVisible) {
+            try {
+                wm.addView(view, lp);
+                menuVisible = true;
+            } catch (Exception ignored) {
+            }
         }
     }
 
     private void hideMenu() {
-        if (view != null) {
-            view.setVisibility(View.GONE);
+        if (view != null && menuVisible) {
+            try {
+                wm.removeView(view);
+            } catch (Exception ignored) {
+            }
             menuVisible = false;
         }
     }
@@ -396,9 +398,11 @@ public final class MenuService extends Service {
     public void onDestroy() {
         handler.removeCallbacks(statusTick);
         if (view != null) {
-            try {
-                wm.removeView(view);
-            } catch (Exception ignored) {
+            if (menuVisible) {
+                try {
+                    wm.removeView(view);
+                } catch (Exception ignored) {
+                }
             }
             view = null;
         }
