@@ -138,7 +138,8 @@ Giới hạn an toàn: mỗi giá trị bị kẹp trong khoảng 10–6000ms.
 ## 6. Chế độ không root (VPN) — giới hạn thật
 
 - VPN cục bộ bắt toàn bộ IPv4 của app game trong lúc bật engine (UDP gameplay/DNS + TCP lobby). Khi ở trong trận, bạn có thể bật/tắt LAG/TK/FRZ bằng 3 nút nổi.
-- Relay TCP trong `LagVpnService.java` là bản gọn (đủ cho các request HTTP/API ngắn). Nếu game có luồng TCP dài/đặc biệt bị đứng, hãy **bật engine VPN sau khi đã vào trận** (lúc đó gameplay chủ yếu là UDP).
+- Luôn **bật engine VPN trước khi mở game** (để phiên UDP của game được tạo xuyên qua relay và giữ nguyên source port); sau đó vào trận bật/tắt LAG/TK/FRZ bằng 3 nút nổi. Bật VPN giữa lúc đang trong trận có thể làm đứt phiên UDP hiện tại.
+- Relay TCP trong `LagVpnService.java` là bản gọn (đủ cho các request HTTP/API ngắn của lobby). Nếu game có luồng TCP dài/đặc biệt bị đứng, gửi lại `status.txt`/mô tả để xử lý tiếp.
 - Chỉ hỗ trợ IPv4 trong VPN; mạng IPv6-only có thể không vào được game khi bật VPN.
 - Khi tắt hết mod, VPN vẫn được duy trì để có thể bật lại ngay bằng 3 nút nổi; bấm **3. DỪNG ENGINE** (hoặc tắt VPN trong Settings) để gỡ hoàn toàn.
 
