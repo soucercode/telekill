@@ -206,7 +206,7 @@ Các mod còn lại: nếu bạn cấu hình `act.<key>.*` trong `offsets.cfg`, 
 - **Offset mặc định = 0**: repo này không kèm offset của bất kỳ bản game cụ thể nào (không thể biết bản bạn cài).
   Phải tự dump & điền `offsets.cfg` như mục 6 — khi đó các mod mới thực sự can thiệp vào game.
 - Free Fire có anti-cheat phía server/client; sửa bộ nhớ có thể bị kick/ban. Tự chịu trách nhiệm với tài khoản.
-- Chỉ build `arm64-v8a` (máy Android 64-bit).
+- Build cho `arm64-v8a` (điện thoại 64-bit) và `x86_64` (giả lập LDPlayer 9 / MuMu 12 64-bit).
 - `RootDaemon` chạy bằng `app_process` + `CLASSPATH=<base.apk>` — cần ROM cho phép `su` (Magisk/KernelSU/APatch).
   Nếu ROM chặn `app_process` khi root, xem `files/daemon.log` để biết lỗi.
 - Bản build trên CI là **debug APK** (ký bằng debug keystore) — cài trực tiếp được; không dùng để phát hành.
