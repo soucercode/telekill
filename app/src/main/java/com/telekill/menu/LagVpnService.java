@@ -1,13 +1,9 @@
 package com.telekill.menu;
 
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.VpnService;
-import android.os.Build;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -70,35 +66,56 @@ public final class LagVpnService extends VpnService {
         super.onCreate();
         stateFile = new File(getFilesDir(), StateStore.STATE_FILE);
         cfgFile = new File(getFilesDir(), StateStore.LAG_FILE);
+        //noinspection ResultOfMethodCallIgnored
+        new File(getFilesDir(), "vpn.log").delete();
+        log("onCreate");
         loadCfg();
+    }
+
+    private void log(String s) {
+        try {
+            File f = new File(getFilesDir(), "vpn.log");
+            try (FileOutputStream fo = new FileOutputStream(f, true)) {
+                fo.write(("[" + (System.currentTimeMillis() / 1000 % 100000) + "] " + s + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.setReadable(true, false);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            stopTunnel();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        startForegroundCompat();
-        if (!running) {
-            running = true;
-            tunThread = new Thread(this::runTunnel, "telekill-vpn");
-            tunThread.start();
-            Thread st = new Thread(() -> {
-                while (running) {
-                    refreshStateSafe();
-                    writeStatus();
-                    try {
-                        Thread.sleep(400);
-                    } catch (InterruptedException e) {
-                        break;
+        log("onStartCommand action=" + (intent != null ? intent.getAction() : "null"));
+        try {
+            if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+                stopTunnel();
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            if (!running) {
+                running = true;
+                tunThread = new Thread(this::runTunnel, "telekill-vpn");
+                tunThread.start();
+                Thread st = new Thread(() -> {
+                    while (running) {
+                        refreshStateSafe();
+                        writeStatus();
+                        try {
+                            Thread.sleep(400);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
                     }
-                }
-                writeStatus();
-            }, "vpn-status");
-            st.setDaemon(true);
-            st.start();
+                    writeStatus();
+                }, "vpn-status");
+                st.setDaemon(true);
+                st.start();
+            }
+        } catch (Throwable t) {
+            statusNote = "start err: " + t;
+            log("onStartCommand err: " + t);
         }
         return START_STICKY;
     }
@@ -140,29 +157,13 @@ public final class LagVpnService extends VpnService {
         }
     }
 
-    private void startForegroundCompat() {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Telekill VPN",
-                    NotificationManager.IMPORTANCE_LOW);
-            nm.createNotificationChannel(ch);
-        }
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL_ID)
-                : new Notification.Builder(this);
-        b.setContentTitle("Telekill VPN (không root)")
-                .setContentText("Đang bắt lưu lượng game để tạo lag cho LAG / TK / FRZ")
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setOngoing(true);
-        startForeground(NOTIF_ID, b.build());
-    }
-
     // =====================================================================================
     //  Tunnel
     // =====================================================================================
 
     private void runTunnel() {
         try {
+            log("tunnel: build vpn");
             Builder b = new Builder();
             b.setSession("Telekill Lag");
             b.addAddress("10.66.0.1", 32);
@@ -172,8 +173,10 @@ public final class LagVpnService extends VpnService {
             ParcelFileDescriptor p = b.establish();
             if (p == null) {
                 statusNote = "VPN establish null";
+                log("tunnel: establish tra ve null");
                 return;
             }
+            log("tunnel: established fd=" + p.getFd());
             tun = p;
             tunIn = new FileInputStream(p.getFileDescriptor());
             tunOut = new FileOutputStream(p.getFileDescriptor());
@@ -194,11 +197,15 @@ public final class LagVpnService extends VpnService {
             }
         } catch (PackageManager.NameNotFoundException e) {
             statusNote = "chua cai Free Fire VN";
+            log("tunnel: NameNotFoundException (chua cai game)");
         } catch (SecurityException e) {
             statusNote = "chua duoc cap quyen VPN";
+            log("tunnel: SecurityException " + e);
         } catch (Throwable t) {
             statusNote = "vpn err: " + t;
+            log("tunnel: Throwable " + t);
         } finally {
+            log("tunnel: end note=" + statusNote);
             try {
                 if (tun != null) tun.close();
             } catch (Exception ignored) {

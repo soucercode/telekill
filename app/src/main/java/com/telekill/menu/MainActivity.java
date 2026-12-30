@@ -197,10 +197,14 @@ public final class MainActivity extends Activity {
     }
 
     private void startVpnService() {
-        Intent i = new Intent(this, LagVpnService.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
-        else startService(i);
-        tvEngine.setText("Đang chạy engine VPN (không cần root) — bật LAG/TK/FRZ sau khi vào trận.");
+        try {
+            Intent i = new Intent(this, LagVpnService.class);
+            startService(i);
+            tvEngine.setText("Đang chạy engine VPN (không cần root) — mở game, vào trận rồi bật LAG/TK/FRZ.");
+        } catch (Throwable t) {
+            tvEngine.setText("Lỗi chạy VPN service: " + t);
+            toast("Lỗi chạy VPN service: " + t);
+        }
         refresh();
     }
 
@@ -216,14 +220,16 @@ public final class MainActivity extends Activity {
     private void refresh() {
         boolean overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
         File cfg = new File(getFilesDir(), StateStore.LAG_FILE);
-        String daemonLog = readSmall(new File(getFilesDir(), "daemon.log"), 1200);
+        String daemonLog = readSmall(new File(getFilesDir(), "daemon.log"), 800);
+        String vpnLog = readSmall(new File(getFilesDir(), "vpn.log"), 800);
         String status = readSmall(new File(getFilesDir(), "status.txt"), 300);
         tvStatus.setText("Quyền overlay: " + (overlay ? "OK" : "CHƯA CÓ")
                 + "\nQuyền VPN: " + (VpnService.prepare(this) == null ? "OK" : "chưa cấp")
                 + "\nRoot: kiểm tra khi bấm Bước 2"
                 + "\nCấu hình lag: " + cfg.getAbsolutePath()
                 + "\n\n[status.txt]\n" + (status.isEmpty() ? "(chưa có)" : status)
-                + "\n\n[daemon.log]\n" + (daemonLog.isEmpty() ? "(chưa có)" : daemonLog));
+                + "\n\n[daemon.log]\n" + (daemonLog.isEmpty() ? "(chưa có)" : daemonLog)
+                + "\n\n[vpn.log]\n" + (vpnLog.isEmpty() ? "(chưa có)" : vpnLog));
     }
 
     private void editLag() {
