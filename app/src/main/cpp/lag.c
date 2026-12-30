@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,11 +33,23 @@ static int runv(const char *bin, const char *const *args) {
         _exit(127);
     }
     int st = 0;
+    long waited = 0;
     for (;;) {
-        pid_t r = waitpid(pid, &st, 0);
+        pid_t r = waitpid(pid, &st, WNOHANG);
         if (r == pid) break;
-        if (r < 0 && errno == EINTR) continue;
-        return -1;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            kill(pid, SIGKILL);
+            return -1;
+        }
+        if (waited >= 1500) {
+            /* iptables treo (xtables lock...) -> kill de vong lap khong bi ket */
+            kill(pid, SIGKILL);
+            waitpid(pid, &st, 0);
+            return -1;
+        }
+        usleep(10000);
+        waited += 10;
     }
     if (WIFEXITED(st)) return WEXITSTATUS(st);
     return -1;
