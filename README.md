@@ -140,7 +140,10 @@ Workflow cài sẵn: JDK 17, Android SDK 34, NDK `26.1.10909125`, CMake `3.22.1`
    `CLASSPATH=<base.apk> app_process /system/bin com.telekill.menu.RootDaemon <libtelekill.so> <state.cfg> com.garena.ffvn`
    → `status.txt` báo `attached=1 pid=... base=0x...` khi game đang chạy.
 3b. Bấm **SỬA offsets.cfg** trong app để dán offset game (hoặc `adb push` vào `files/offsets.cfg`) — engine tự nạp lại, không cần build lại.
-4. Mở Free Fire VN (`com.garena.ffvn`), menu nổi hiện ở góc trên trái; kéo thanh tiêu đề để dời.
+4. Mở Free Fire VN (`com.garena.ffvn`). Bong bóng **logo ảnh** nổi luôn hiển thị:
+   - **Chạm** bong bóng khi menu đang ẩn → hiện menu + mở Free Fire VN; chạm lần nữa → ẩn menu.
+   - **Giữ** bong bóng → mở Free Fire VN.
+   - **Kéo** bong bóng / kéo thanh tiêu đề menu để di chuyển.
 5. Bật/tắt từng mod. Trạng thái ghi vào `files/state.cfg`, engine đọc lại mỗi tick (~60Hz).
 
 ## 6. `offsets.cfg` — cách điền offset

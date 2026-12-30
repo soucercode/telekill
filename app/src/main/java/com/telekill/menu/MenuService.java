@@ -13,12 +13,23 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
+import android.widget.ImageView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 
+/**
+ * Foreground service:
+ *  - Bong bóng logo nổi (icon ảnh) luôn hiển thị: chạm 1 lần = hiện/ẩn menu + mở Free Fire VN (com.garena.ffvn)
+ *    khi menu đang ẩn; giữ = mở Free Fire VN; kéo = di chuyển bong bóng.
+ *  - Panel menu 36 mods: kéo thanh tiêu đề để di chuyển, ẩn/hiện bằng bong bóng logo.
+ */
 public final class MenuService extends Service {
 
     private static final String CHANNEL_ID = "telekill_menu";
@@ -27,7 +38,10 @@ public final class MenuService extends Service {
     private WindowManager wm;
     private MenuView view;
     private WindowManager.LayoutParams lp;
+    private ImageView bubble;
+    private WindowManager.LayoutParams lpBubble;
     private StateStore store;
+    private boolean menuVisible = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private final Runnable statusTick = new Runnable() {
@@ -76,12 +90,134 @@ public final class MenuService extends Service {
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = dp(8);
-        lp.y = dp(80);
+        lp.y = dp(110);
         try {
             wm.addView(view, lp);
+            view.setVisibility(View.GONE); // ẩn ban đầu, bong bóng logo điều khiển
+            menuVisible = false;
         } catch (Exception ignored) {
         }
+
+        addBubble(type);
         handler.post(statusTick);
+    }
+
+    private void addBubble(int type) {
+        bubble = new ImageView(this);
+        bubble.setImageResource(R.mipmap.ic_launcher_round);
+        bubble.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        bubble.setAlpha(0.96f);
+        bubble.setContentDescription("Telekill menu");
+        int size = dp(54);
+        lpBubble = new WindowManager.LayoutParams(size, size, type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        lpBubble.gravity = Gravity.TOP | Gravity.START;
+        lpBubble.x = dp(8);
+        lpBubble.y = dp(70);
+
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        bubble.setOnTouchListener(new View.OnTouchListener() {
+            float downRawX, downRawY;
+            int startX, startY;
+            boolean moved;
+            boolean longFired;
+
+            final Runnable longPress = new Runnable() {
+                @Override
+                public void run() {
+                    if (!moved) {
+                        longFired = true;
+                        launchGame();
+                    }
+                }
+            };
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawX = e.getRawX();
+                        downRawY = e.getRawY();
+                        startX = lpBubble.x;
+                        startY = lpBubble.y;
+                        moved = false;
+                        longFired = false;
+                        handler.postDelayed(longPress, 550);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = e.getRawX() - downRawX;
+                        float dy = e.getRawY() - downRawY;
+                        if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                            moved = true;
+                            handler.removeCallbacks(longPress);
+                        }
+                        if (moved) {
+                            lpBubble.x = startX + (int) dx;
+                            lpBubble.y = startY + (int) dy;
+                            try {
+                                wm.updateViewLayout(bubble, lpBubble);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        handler.removeCallbacks(longPress);
+                        if (!moved && !longFired) {
+                            onBubbleTap();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        handler.removeCallbacks(longPress);
+                        return true;
+                }
+                return true;
+            }
+        });
+
+        try {
+            wm.addView(bubble, lpBubble);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Chạm bong bóng: đang hiện menu -> ẩn; đang ẩn -> hiện menu + mở Free Fire VN. */
+    private void onBubbleTap() {
+        if (menuVisible) {
+            hideMenu();
+        } else {
+            showMenu();
+            launchGame();
+        }
+    }
+
+    private void showMenu() {
+        if (view != null) {
+            view.setVisibility(View.VISIBLE);
+            menuVisible = true;
+        }
+    }
+
+    private void hideMenu() {
+        if (view != null) {
+            view.setVisibility(View.GONE);
+            menuVisible = false;
+        }
+    }
+
+    /** Mở Free Fire VN (com.garena.ffvn). Bấm bong bóng logo khi menu ẩn hoặc giữ bong bóng. */
+    private void launchGame() {
+        try {
+            Intent li = getPackageManager().getLaunchIntentForPackage(RootShell.TARGET_PKG);
+            if (li != null) {
+                li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                startActivity(li);
+            } else {
+                Toast.makeText(this, "Chưa cài Free Fire VN (" + RootShell.TARGET_PKG + ")", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Không mở được game: " + e, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void startForegroundCompat() {
@@ -95,8 +231,8 @@ public final class MenuService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         b.setContentTitle("Telekill FF VN")
-                .setContentText("Menu 36 mods đang chạy")
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentText("Menu 36 mods đang chạy • chạm logo để hiện/ẩn")
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true);
         startForeground(NOTIF_ID, b.build());
     }
@@ -142,6 +278,13 @@ public final class MenuService extends Service {
             } catch (Exception ignored) {
             }
             view = null;
+        }
+        if (bubble != null) {
+            try {
+                wm.removeView(bubble);
+            } catch (Exception ignored) {
+            }
+            bubble = null;
         }
         super.onDestroy();
     }
