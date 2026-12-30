@@ -126,6 +126,7 @@ public final class MainActivity extends Activity {
                 + "• Bước 1 → cấp quyền overlay.\n"
                 + "• Bước 2 → có root thì chạy engine iptables; máy không root sẽ tự chuyển sang chế độ VPN (không cần root) và hỏi quyền VPN — bấm OK.\n"
                 + "• Máy không root có thể bấm thẳng nút BẬT CHẾ ĐỘ VPN (KHÔNG CẦN ROOT).\n"
+                + "• Chế độ VPN: bật VPN TRƯỚC, rồi tắt hẳn Free Fire VN (vuốt khỏi đa nhiệm) và mở lại — socket game mở trước khi bật VPN sẽ đi thẳng không qua VPN nên mod không có tác dụng.\n"
                 + "• 3 nút nổi LAG / TK / FRZ hiện ngay trên màn hình: chạm 1 lần để bật/tắt, kéo để di chuyển.\n"
                 + "• Fake Lag (LAG): ping nhảy ~800-900ms, địch khựng lại để bạn bắn.\n"
                 + "• TeleKill (TK): địch thấy bạn đứng im ở chỗ cũ, bạn vẫn chạy bắn bình thường.\n"

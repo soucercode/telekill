@@ -19,23 +19,22 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Engine lag KHÔNG CẦN ROOT: dùng VpnService (tun cục bộ, không server ngoài).
  *
  * - Chỉ bắt lưu lượng của đúng app game (addAllowedApplication com.garena.ffvn).
+ * - Hỗ trợ cả IPv4 và IPv6.
  * - Tự relay UDP (gameplay/KCP/DNS) và TCP (đăng nhập, lobby) trong userspace bằng socket được protect().
  * - Áp lịch lag giống engine root: Fake Lag / TeleKill drop chiều OUT, Freeze drop cả OUT + IN.
- *
- * Lưu ý: relay TCP ở đây là bản gọn (đủ cho HTTP/API của game); nếu game có luồng TCP đặc biệt
- * thì nên bật mod sau khi đã vào trận.
+ * - Ghi thống kê vào vpn.log + status.txt để chẩn đoán.
  */
 public final class LagVpnService extends VpnService {
 
-    private static final String CHANNEL_ID = "telekill_vpn";
-    private static final int NOTIF_ID = 7302;
     private static final String ACTION_STOP = "com.telekill.menu.VPN_STOP";
 
     private volatile boolean running = false;
@@ -59,7 +58,14 @@ public final class LagVpnService extends VpnService {
     private final ConcurrentHashMap<String, UdpFlow> udpFlows = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, TcpFlow> tcpFlows = new ConcurrentHashMap<>();
     private final AtomicInteger ipId = new AtomicInteger(1);
+    private final AtomicLong nTun = new AtomicLong();
+    private final AtomicLong nUdpOut = new AtomicLong();
+    private final AtomicLong nUdpDrop = new AtomicLong();
+    private final AtomicLong nInFw = new AtomicLong();
+    private final AtomicLong nInDrop = new AtomicLong();
+    private final AtomicLong nTcp = new AtomicLong();
     private volatile String statusNote = "starting";
+    private long lastStatLog = 0;
 
     @Override
     public void onCreate() {
@@ -75,6 +81,10 @@ public final class LagVpnService extends VpnService {
     private void log(String s) {
         try {
             File f = new File(getFilesDir(), "vpn.log");
+            if (f.length() > 24000) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
             try (FileOutputStream fo = new FileOutputStream(f, true)) {
                 fo.write(("[" + (System.currentTimeMillis() / 1000 % 100000) + "] " + s + "\n")
                         .getBytes(StandardCharsets.UTF_8));
@@ -128,6 +138,7 @@ public final class LagVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        log("onDestroy");
         stopTunnel();
         super.onDestroy();
     }
@@ -168,6 +179,8 @@ public final class LagVpnService extends VpnService {
             b.setSession("Telekill Lag");
             b.addAddress("10.66.0.1", 32);
             b.addRoute("0.0.0.0", 0);
+            b.addAddress("fd00:66::1", 128);
+            b.addRoute("::", 0);
             b.setMtu(1500);
             b.addAllowedApplication(RootShell.TARGET_PKG);
             ParcelFileDescriptor p = b.establish();
@@ -190,6 +203,7 @@ public final class LagVpnService extends VpnService {
                     break;
                 }
                 if (n <= 0) break;
+                nTun.incrementAndGet();
                 try {
                     handlePacket(buf, n);
                 } catch (Throwable ignored) {
@@ -219,29 +233,52 @@ public final class LagVpnService extends VpnService {
     }
 
     private void handlePacket(byte[] b, int n) {
-        if (n < 20) return;
         int ver = (b[0] >> 4) & 0xf;
-        if (ver != 4) return;
-        int ihl = (b[0] & 0xf) * 4;
-        if (ihl < 20 || n < ihl) return;
-        int total = u16(b, 2);
-        if (total < ihl || total > n) total = n;
-        int proto = b[9] & 0xff;
-        byte[] src = {b[12], b[13], b[14], b[15]};
-        byte[] dst = {b[16], b[17], b[18], b[19]};
+        if (ver == 4) {
+            if (n < 20) return;
+            int ihl = (b[0] & 0xf) * 4;
+            if (ihl < 20 || n < ihl) return;
+            int total = u16(b, 2);
+            if (total < ihl || total > n) total = n;
+            int proto = b[9] & 0xff;
+            byte[] src = Arrays.copyOfRange(b, 12, 16);
+            byte[] dst = Arrays.copyOfRange(b, 16, 20);
+            l4(b, proto, ihl, total, src, dst);
+        } else if (ver == 6) {
+            if (n < 40) return;
+            int plen = u16(b, 4);
+            int next = b[6] & 0xff;
+            int total = 40 + plen;
+            if (total > n) total = n;
+            byte[] src = Arrays.copyOfRange(b, 8, 24);
+            byte[] dst = Arrays.copyOfRange(b, 24, 40);
+            int off = 40;
+            int guard = 0;
+            while ((next == 0 || next == 43 || next == 60) && total >= off + 8 && guard++ < 4) {
+                int hlen = (b[off + 1] & 0xff) * 8 + 8;
+                next = b[off] & 0xff;
+                off += hlen;
+            }
+            if (next == 44 || off >= total) return; // fragment / khong ho tro
+            l4(b, next, off, total, src, dst);
+        }
+    }
+
+    private void l4(byte[] b, int proto, int off, int total, byte[] src, byte[] dst) {
         if (proto == 17) {
-            if (total < ihl + 8) return;
-            int sp = u16(b, ihl);
-            int dp = u16(b, ihl + 2);
-            int ul = u16(b, ihl + 4);
-            int off = ihl + 8;
+            if (total < off + 8) return;
+            int sp = u16(b, off);
+            int dp = u16(b, off + 2);
+            int ul = u16(b, off + 4);
+            int p = off + 8;
             int len = ul >= 8 ? ul - 8 : 0;
-            if (off + len > total) len = total - off;
+            if (p + len > total) len = total - p;
             if (len < 0) len = 0;
-            handleUdp(src, dst, sp, dp, b, off, len);
+            handleUdp(src, dst, sp, dp, b, p, len);
         } else if (proto == 6) {
-            if (total < ihl + 20) return;
-            handleTcp(src, dst, b, ihl, total);
+            if (total < off + 20) return;
+            nTcp.incrementAndGet();
+            handleTcp(src, dst, b, off, total);
         }
     }
 
@@ -340,7 +377,7 @@ public final class LagVpnService extends VpnService {
             refreshStateLocked();
             long now = SystemClock.elapsedRealtime();
             if (onF && phase(now - sinceF, flDrop, flPass)) return true;
-            return onT && phase(now - sinceT, tkDrop, tkPass) || onZ && phase(now - sinceZ, fzDrop, fzPass);
+            return (onT && phase(now - sinceT, tkDrop, tkPass)) || (onZ && phase(now - sinceZ, fzDrop, fzPass));
         }
     }
 
@@ -363,7 +400,9 @@ public final class LagVpnService extends VpnService {
                 zOn = onZ ? 1 : 0;
             }
             String line = "attached=" + (running && tun != null ? 1 : 0) + " mode=vpn on=" + (fOn + tOn + zOn)
-                    + " | fakelag=" + fOn + " telekill=" + tOn + " freeze=" + zOn + " | " + statusNote + "\n";
+                    + " | F=" + fOn + " T=" + tOn + " Z=" + zOn
+                    + " pkts=" + nTun.get() + " dO=" + nUdpDrop.get() + " dI=" + nInDrop.get()
+                    + " | " + statusNote + "\n";
             try (FileOutputStream fo = new FileOutputStream(tmp)) {
                 fo.write(line.getBytes(StandardCharsets.UTF_8));
             }
@@ -371,17 +410,30 @@ public final class LagVpnService extends VpnService {
             tmp.setReadable(true, false);
             //noinspection ResultOfMethodCallIgnored
             tmp.renameTo(f);
+
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastStatLog >= 1500 && running && tun != null) {
+                lastStatLog = now;
+                log("stats tun=" + nTun.get() + " udpOut=" + nUdpOut.get() + " dropO=" + nUdpDrop.get()
+                        + " inFw=" + nInFw.get() + " dropI=" + nInDrop.get() + " tcp=" + nTcp.get()
+                        + " flowsU=" + udpFlows.size() + " flowsT=" + tcpFlows.size()
+                        + " mods=" + fOn + tOn + zOn);
+            }
         } catch (Exception ignored) {
         }
     }
 
     // =====================================================================================
-    //  UDP relay
+    //  UDP relay (IPv4 + IPv6)
     // =====================================================================================
 
     private void handleUdp(byte[] src, byte[] dst, int sp, int dp, byte[] b, int off, int len) {
-        if (dropOutbound()) return;
-        String key = ipStr(src) + ":" + sp + "->" + ipStr(dst) + ":" + dp;
+        if (dropOutbound()) {
+            nUdpDrop.incrementAndGet();
+            return;
+        }
+        nUdpOut.incrementAndGet();
+        String key = ipKey(src) + ":" + sp + ">" + ipKey(dst) + ":" + dp;
         UdpFlow f = udpFlows.get(key);
         if (f == null) {
             f = new UdpFlow(key, src, sp, dst, dp);
@@ -441,7 +493,11 @@ public final class LagVpnService extends VpnService {
                     } catch (Exception e) {
                         break;
                     }
-                    if (dropInbound()) continue;
+                    if (dropInbound()) {
+                        nInDrop.incrementAndGet();
+                        continue;
+                    }
+                    nInFw.incrementAndGet();
                     writeUdpPacket(serverIp, serverPort, clientIp, clientPort, rb, p.getLength());
                 }
                 close();
@@ -470,37 +526,68 @@ public final class LagVpnService extends VpnService {
     }
 
     private void writeUdpPacket(byte[] srcIp, int srcPort, byte[] dstIp, int dstPort, byte[] payload, int len) {
-        int total = 28 + len;
-        byte[] p = new byte[total];
-        p[0] = 0x45;
-        p[2] = (byte) (total >> 8);
-        p[3] = (byte) total;
-        int id = ipId.getAndIncrement() & 0xffff;
-        p[4] = (byte) (id >> 8);
-        p[5] = (byte) id;
-        p[8] = 64;
-        p[9] = 17;
-        System.arraycopy(srcIp, 0, p, 12, 4);
-        System.arraycopy(dstIp, 0, p, 16, 4);
-        int ck = fold(sumBytes(0, p, 0, 20));
-        int ipck = (~ck) & 0xffff;
-        p[10] = (byte) (ipck >> 8);
-        p[11] = (byte) ipck;
-        p[20] = (byte) (srcPort >> 8);
-        p[21] = (byte) srcPort;
-        p[22] = (byte) (dstPort >> 8);
-        p[23] = (byte) dstPort;
-        int ulen = 8 + len;
-        p[24] = (byte) (ulen >> 8);
-        p[25] = (byte) ulen;
-        p[26] = 0;
-        p[27] = 0;
-        if (len > 0) System.arraycopy(payload, 0, p, 28, len);
-        writeTun(p, total);
+        if (srcIp.length == 4) {
+            int total = 28 + len;
+            byte[] p = new byte[total];
+            p[0] = 0x45;
+            p[2] = (byte) (total >> 8);
+            p[3] = (byte) total;
+            int id = ipId.getAndIncrement() & 0xffff;
+            p[4] = (byte) (id >> 8);
+            p[5] = (byte) id;
+            p[8] = 64;
+            p[9] = 17;
+            System.arraycopy(srcIp, 0, p, 12, 4);
+            System.arraycopy(dstIp, 0, p, 16, 4);
+            int ipck = (~fold(sumBytes(0, p, 0, 20))) & 0xffff;
+            p[10] = (byte) (ipck >> 8);
+            p[11] = (byte) ipck;
+            p[20] = (byte) (srcPort >> 8);
+            p[21] = (byte) srcPort;
+            p[22] = (byte) (dstPort >> 8);
+            p[23] = (byte) dstPort;
+            int ulen = 8 + len;
+            p[24] = (byte) (ulen >> 8);
+            p[25] = (byte) ulen;
+            p[26] = 0;
+            p[27] = 0; // IPv4: checksum 0 = khong tinh
+            if (len > 0) System.arraycopy(payload, 0, p, 28, len);
+            writeTun(p, total);
+        } else {
+            int total = 48 + len;
+            byte[] p = new byte[total];
+            p[0] = 0x60;
+            int plen = 8 + len;
+            p[4] = (byte) (plen >> 8);
+            p[5] = (byte) plen;
+            p[6] = 17;
+            p[7] = 64;
+            System.arraycopy(srcIp, 0, p, 8, 16);
+            System.arraycopy(dstIp, 0, p, 24, 16);
+            p[40] = (byte) (srcPort >> 8);
+            p[41] = (byte) srcPort;
+            p[42] = (byte) (dstPort >> 8);
+            p[43] = (byte) dstPort;
+            p[44] = (byte) (plen >> 8);
+            p[45] = (byte) plen;
+            p[46] = 0;
+            p[47] = 0;
+            if (len > 0) System.arraycopy(payload, 0, p, 48, len);
+            int sum = sumBytes(0, srcIp, 0, 16);
+            sum = sumBytes(sum, dstIp, 0, 16);
+            sum += plen;
+            sum += 17;
+            sum = sumBytes(sum, p, 40, plen);
+            int ck = (~fold(sum)) & 0xffff;
+            if (ck == 0) ck = 0xffff;
+            p[46] = (byte) (ck >> 8);
+            p[47] = (byte) ck;
+            writeTun(p, total);
+        }
     }
 
     // =====================================================================================
-    //  TCP relay (userspace, gọn: đủ cho HTTP/API + lobby của game)
+    //  TCP relay (userspace, gọn: đủ cho HTTP/API + lobby của game; IPv4 + IPv6)
     // =====================================================================================
 
     private void handleTcp(byte[] src, byte[] dst, byte[] b, int ihl, int total) {
@@ -514,16 +601,14 @@ public final class LagVpnService extends VpnService {
         int dlen = total - (ihl + doff);
         if (dlen < 0) dlen = 0;
 
-        String key = ipStr(src) + ":" + sp + "->" + ipStr(dst) + ":" + dp;
+        String key = ipKey(src) + ":" + sp + ">" + ipKey(dst) + ":" + dp;
         TcpFlow f = tcpFlows.get(key);
         if (f == null) {
             if ((flags & 0x02) != 0 && (flags & 0x10) == 0) {
                 f = new TcpFlow(key, src, sp, dst, dp);
                 tcpFlows.put(key, f);
                 f.onSyn(seq);
-                f.startConnect();
             } else {
-                // không có flow: trả RST cho client
                 int rstSeq = ack;
                 int rstAck = seq + dlen + (((flags & 0x02) != 0) ? 1 : 0) + (((flags & 0x01) != 0) ? 1 : 0);
                 writeTcpPacket(dst, dp, src, sp, rstSeq, rstAck, 0x14, null, 0, 0);
@@ -566,6 +651,7 @@ public final class LagVpnService extends VpnService {
             serverSeq = isn + 1;
             ackedSeq = isn;
             writeTcpPacket(serverIp, serverPort, clientIp, clientPort, isn, clientNextSeq, 0x12, null, 0, 0);
+            startConnect();
         }
 
         void startConnect() {
@@ -609,7 +695,6 @@ public final class LagVpnService extends VpnService {
             ackedSeq = ack;
             lastClientWin = win;
             if ((flags & 0x02) != 0 && len == 0) {
-                // SYN retransmit
                 if (!synAcked) {
                     writeTcpPacket(serverIp, serverPort, clientIp, clientPort, isn, clientNextSeq, 0x12, null, 0, 0);
                 }
@@ -700,52 +785,64 @@ public final class LagVpnService extends VpnService {
 
     private void writeTcpPacket(byte[] srcIp, int srcPort, byte[] dstIp, int dstPort,
                                 int seq, int ack, int flags, byte[] payload, int off, int len) {
-        int total = 40 + len;
+        boolean v6 = srcIp.length == 16;
+        int ipH = v6 ? 40 : 20;
+        int total = ipH + 20 + len;
         byte[] p = new byte[total];
-        p[0] = 0x45;
-        p[2] = (byte) (total >> 8);
-        p[3] = (byte) total;
-        int id = ipId.getAndIncrement() & 0xffff;
-        p[4] = (byte) (id >> 8);
-        p[5] = (byte) id;
-        p[8] = 64;
-        p[9] = 6;
-        System.arraycopy(srcIp, 0, p, 12, 4);
-        System.arraycopy(dstIp, 0, p, 16, 4);
-        int ipck = (~fold(sumBytes(0, p, 0, 20))) & 0xffff;
-        p[10] = (byte) (ipck >> 8);
-        p[11] = (byte) ipck;
+        int ulen = 20 + len;
+        if (!v6) {
+            p[0] = 0x45;
+            p[2] = (byte) (total >> 8);
+            p[3] = (byte) total;
+            int id = ipId.getAndIncrement() & 0xffff;
+            p[4] = (byte) (id >> 8);
+            p[5] = (byte) id;
+            p[8] = 64;
+            p[9] = 6;
+            System.arraycopy(srcIp, 0, p, 12, 4);
+            System.arraycopy(dstIp, 0, p, 16, 4);
+            int ipck = (~fold(sumBytes(0, p, 0, 20))) & 0xffff;
+            p[10] = (byte) (ipck >> 8);
+            p[11] = (byte) ipck;
+        } else {
+            p[0] = 0x60;
+            p[4] = (byte) (ulen >> 8);
+            p[5] = (byte) ulen;
+            p[6] = 6;
+            p[7] = 64;
+            System.arraycopy(srcIp, 0, p, 8, 16);
+            System.arraycopy(dstIp, 0, p, 24, 16);
+        }
 
-        p[20] = (byte) (srcPort >> 8);
-        p[21] = (byte) srcPort;
-        p[22] = (byte) (dstPort >> 8);
-        p[23] = (byte) dstPort;
-        p[24] = (byte) (seq >>> 24);
-        p[25] = (byte) (seq >>> 16);
-        p[26] = (byte) (seq >>> 8);
-        p[27] = (byte) seq;
-        p[28] = (byte) (ack >>> 24);
-        p[29] = (byte) (ack >>> 16);
-        p[30] = (byte) (ack >>> 8);
-        p[31] = (byte) ack;
-        p[32] = 0x50;
-        p[33] = (byte) flags;
-        p[34] = (byte) 0xff;
-        p[35] = (byte) 0xff;
-        p[36] = 0;
-        p[37] = 0;
-        if (len > 0 && payload != null) System.arraycopy(payload, off, p, 40, len);
+        int t = ipH;
+        p[t] = (byte) (srcPort >> 8);
+        p[t + 1] = (byte) srcPort;
+        p[t + 2] = (byte) (dstPort >> 8);
+        p[t + 3] = (byte) dstPort;
+        p[t + 4] = (byte) (seq >>> 24);
+        p[t + 5] = (byte) (seq >>> 16);
+        p[t + 6] = (byte) (seq >>> 8);
+        p[t + 7] = (byte) seq;
+        p[t + 8] = (byte) (ack >>> 24);
+        p[t + 9] = (byte) (ack >>> 16);
+        p[t + 10] = (byte) (ack >>> 8);
+        p[t + 11] = (byte) ack;
+        p[t + 12] = 0x50;
+        p[t + 13] = (byte) flags;
+        p[t + 14] = (byte) 0xff;
+        p[t + 15] = (byte) 0xff;
+        p[t + 16] = 0;
+        p[t + 17] = 0;
+        if (len > 0 && payload != null) System.arraycopy(payload, off, p, t + 20, len);
 
-        // TCP checksum voi pseudo-header
-        int sum = 0;
-        sum = sumBytes(sum, srcIp, 0, 4);
-        sum = sumBytes(sum, dstIp, 0, 4);
+        int sum = sumBytes(0, srcIp, 0, srcIp.length);
+        sum = sumBytes(sum, dstIp, 0, dstIp.length);
         sum += 6;
-        sum += 20 + len;
-        sum = sumBytes(sum, p, 20, 20 + len);
+        sum += ulen;
+        sum = sumBytes(sum, p, t, ulen);
         int tck = (~fold(sum)) & 0xffff;
-        p[36] = (byte) (tck >> 8);
-        p[37] = (byte) tck;
+        p[t + 16] = (byte) (tck >> 8);
+        p[t + 17] = (byte) tck;
         writeTun(p, total);
     }
 
@@ -789,7 +886,14 @@ public final class LagVpnService extends VpnService {
         return sum;
     }
 
-    private static String ipStr(byte[] ip) {
-        return (ip[0] & 0xff) + "." + (ip[1] & 0xff) + "." + (ip[2] & 0xff) + "." + (ip[3] & 0xff);
+    private static String ipKey(byte[] ip) {
+        final char[] hex = "0123456789abcdef".toCharArray();
+        char[] c = new char[ip.length * 2];
+        for (int i = 0; i < ip.length; i++) {
+            int v = ip[i] & 0xff;
+            c[i * 2] = hex[v >> 4];
+            c[i * 2 + 1] = hex[v & 15];
+        }
+        return new String(c);
     }
 }

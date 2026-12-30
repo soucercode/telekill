@@ -140,7 +140,9 @@ Giới hạn an toàn: mỗi giá trị bị kẹp trong khoảng 10–6000ms.
 - VPN cục bộ bắt toàn bộ IPv4 của app game trong lúc bật engine (UDP gameplay/DNS + TCP lobby). Khi ở trong trận, bạn có thể bật/tắt LAG/TK/FRZ bằng 3 nút nổi.
 - Luôn **bật engine VPN trước khi mở game** (để phiên UDP của game được tạo xuyên qua relay và giữ nguyên source port); sau đó vào trận bật/tắt LAG/TK/FRZ bằng 3 nút nổi. Bật VPN giữa lúc đang trong trận có thể làm đứt phiên UDP hiện tại.
 - Relay TCP trong `LagVpnService.java` là bản gọn (đủ cho các request HTTP/API ngắn của lobby). Nếu game có luồng TCP dài/đặc biệt bị đứng, gửi lại `status.txt`/mô tả để xử lý tiếp.
-- Chỉ hỗ trợ IPv4 trong VPN; mạng IPv6-only có thể không vào được game khi bật VPN.
+- Hỗ trợ cả IPv4 và IPv6 trong VPN.
+- **Bật VPN trước, rồi tắt hẳn game (vuốt khỏi đa nhiệm) và mở lại**: socket game mở trước khi VPN bật vẫn bám mạng WiFi/4G cũ, đi thẳng không qua VPN nên mod sẽ không có tác dụng.
+- `status.txt` ở chế độ VPN có thêm bộ đếm: `pkts=<gói vào tun> dO=<gói out bị drop> dI=<gói in bị drop>`; `vpn.log` ghi `stats ...` mỗi 1.5s. Nếu `pkts=0` nghĩa là game không đi qua VPN; nếu `pkts>0` mà `dO=0` khi đang bật mod nghĩa là mod chưa được nhận.
 - Khi tắt hết mod, VPN vẫn được duy trì để có thể bật lại ngay bằng 3 nút nổi; bấm **3. DỪNG ENGINE** (hoặc tắt VPN trong Settings) để gỡ hoàn toàn.
 
 ## 7. Giới hạn & lưu ý thật
